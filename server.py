@@ -29,7 +29,7 @@ MAX_SIGN_REQUEST = 4 * 1024 * 1024  # a digest, or a .pfx file sent as base64
 
 SIGN_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-Add-Type -Path $env:PDFTOOL_SIGNING_CS -ReferencedAssemblies System.Core, System.Windows.Forms, System.Drawing
+Add-Type -Path $env:PDFTOOL_SIGNING_CS -ReferencedAssemblies System.Core, System.Windows.Forms, System.Drawing, System.Security
 $json = $null
 $status = [PdfToolSigning.SigningService]::Handle($env:PDFTOOL_SIGN_ACTION, [Console]::In.ReadToEnd(), [ref]$json)
 [Console]::Out.Write("$status`n$json")

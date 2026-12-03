@@ -3,8 +3,10 @@
 // The web app prepares the PDF and sends only the SHA-256 digest of the bytes
 // to be signed. This file finds the person's certificates (the ones installed
 // in Windows, including those on a smart card such as the Spanish DNIe, or a
-// .pfx/.p12 file) and returns a detached CMS signature (PAdES baseline B,
-// ETSI.CAdES.detached) over that digest. Windows itself asks for the card's PIN.
+// .pfx/.p12 file) and returns a detached CMS signature (PAdES, ETSI.CAdES.detached)
+// over that digest. Windows itself asks for the card's PIN. It can add a trusted
+// timestamp from a timestamp authority (PAdES baseline B-T), and check online
+// whether a certificate has been revoked.
 //
 // It is compiled into PDF Tool.exe (see launcher.cs) and, when running from
 // source, loaded by server.py through PowerShell. Both call SigningService.Handle.
@@ -16,8 +18,10 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -31,7 +35,7 @@ namespace PdfToolSigning
         static readonly object SignLock = new object();
 
         /// <summary>
-        /// Answer a request from the web app. action is "certs", "inspect" or "sign";
+        /// Answer a request from the web app. action is "certs", "inspect", "check" or "sign";
         /// body holds form-encoded fields. Returns the HTTP status; json gets the reply.
         /// </summary>
         public static int Handle(string action, string body, out string json)
@@ -50,13 +54,20 @@ namespace PdfToolSigning
                         json = "{\"certificate\":" + Describe(file.Certificate, "file") + "}";
                     return 200;
                 }
+                if (action == "check")
+                {
+                    json = CheckCertificate(form);
+                    return 200;
+                }
                 if (action == "sign")
                 {
                     byte[] digest = FromHex(Field(form, "digest"));
                     if (digest == null || digest.Length != 32) throw new SigningException("request", "The document digest is missing or invalid.");
                     byte[] cms;
-                    lock (SignLock) cms = Sign(form, digest);
-                    json = "{\"cms\":" + Json(Convert.ToBase64String(cms)) + "}";
+                    string timestampError;
+                    lock (SignLock) cms = Sign(form, digest, out timestampError);
+                    json = "{\"cms\":" + Json(Convert.ToBase64String(cms))
+                        + (timestampError != null ? ",\"timestampError\":" + Json(timestampError) : "") + "}";
                     return 200;
                 }
                 json = Error("request", "Unknown signing request.");
@@ -228,34 +239,45 @@ namespace PdfToolSigning
 
         // ---- Signing ----
 
-        static byte[] Sign(Dictionary<string, string> form, byte[] digest)
+        /// Sign the digest. With a "tsa" address, also get the signature timestamped; if
+        /// that fails, the signature comes back without it and timestampError says why.
+        static byte[] Sign(Dictionary<string, string> form, byte[] digest, out string timestampError)
         {
+            string tsa = Field(form, "tsa");
             string pfx = Field(form, "pfx");
             if (pfx != null)
             {
                 using (var file = CertificateFile.Open(pfx, Field(form, "password")))
                 {
                     X509Certificate2 cert = file.Certificate;
-                    return SignWith(cert, file.Others, digest, false, (hash, ec, hwnd) => SignHashInMemory(cert, hash, ec));
+                    return SignWith(cert, file.Others, digest, false, tsa, out timestampError, (hash, ec, hwnd) => SignHashInMemory(cert, hash, ec));
                 }
             }
 
-            string id = Field(form, "cert");
-            if (string.IsNullOrEmpty(id)) throw new SigningException("request", "No certificate was chosen.");
             using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
             {
                 store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
-                X509Certificate2Collection found = store.Certificates.Find(X509FindType.FindByThumbprint, id, false);
-                if (found.Count == 0 || !found[0].HasPrivateKey)
+                X509Certificate2 cert = FindInStore(store, Field(form, "cert"));
+                if (!cert.HasPrivateKey)
                     throw new SigningException("not-found", "That certificate is no longer installed. If it's on a card, insert the card and try again.");
-                X509Certificate2 cert = found[0];
-                return SignWith(cert, new X509Certificate2Collection(), digest, IsCardProvider(KeyProvider(cert)), (hash, ec, hwnd) => SignHash(cert, hash, ec, hwnd));
+                return SignWith(cert, new X509Certificate2Collection(), digest, IsCardProvider(KeyProvider(cert)), tsa, out timestampError,
+                    (hash, ec, hwnd) => SignHash(cert, hash, ec, hwnd));
             }
+        }
+
+        static X509Certificate2 FindInStore(X509Store store, string id)
+        {
+            if (string.IsNullOrEmpty(id)) throw new SigningException("request", "No certificate was chosen.");
+            X509Certificate2Collection found = store.Certificates.Find(X509FindType.FindByThumbprint, id, false);
+            if (found.Count == 0)
+                throw new SigningException("not-found", "That certificate is no longer installed. If it's on a card, insert the card and try again.");
+            return found[0];
         }
 
         delegate byte[] HashSigner(byte[] hash, bool ec, IntPtr parentWindow);
 
-        static byte[] SignWith(X509Certificate2 cert, X509Certificate2Collection extra, byte[] digest, bool onCard, HashSigner signHash)
+        static byte[] SignWith(X509Certificate2 cert, X509Certificate2Collection extra, byte[] digest, bool onCard,
+            string tsa, out string timestampError, HashSigner signHash)
         {
             DateTime now = DateTime.Now;
             if (now > cert.NotAfter) throw new SigningException("expired", "This certificate expired on " + cert.NotAfter.ToString("d", CultureInfo.CurrentCulture) + ".");
@@ -265,8 +287,25 @@ namespace PdfToolSigning
             byte[] signedAttributes = Cms.SignedAttributes(digest, cert);
             byte[] toSign;
             using (var sha = SHA256.Create()) toSign = sha.ComputeHash(Der.WithTag(0x31, signedAttributes));
-            byte[] signature = OnSigningThread(onCard, hwnd => signHash(toSign, ec, hwnd));
-            return Cms.SignedData(cert, Chain(cert, extra), signedAttributes, signature, ec);
+            byte[] signature = Cms.SignatureValue(OnSigningThread(onCard, hwnd => signHash(toSign, ec, hwnd)), ec);
+
+            // The timestamp covers the signature value, proving the signature existed at that time.
+            byte[] unsignedAttributes = null;
+            timestampError = null;
+            if (!string.IsNullOrEmpty(tsa))
+            {
+                try
+                {
+                    byte[] imprint;
+                    using (var sha = SHA256.Create()) imprint = sha.ComputeHash(signature);
+                    unsignedAttributes = Cms.TimestampAttribute(Timestamp.Request(tsa, imprint));
+                }
+                catch (SigningException ex)
+                {
+                    timestampError = ex.Message;
+                }
+            }
+            return Cms.SignedData(cert, Chain(cert, extra), signedAttributes, signature, ec, unsignedAttributes);
         }
 
         /// Sign on a thread of our own. For cards, show a small always-on-top window first and
@@ -526,6 +565,82 @@ namespace PdfToolSigning
             return true;
         }
 
+        // ---- Revocation ----
+
+        static string CheckCertificate(Dictionary<string, string> form)
+        {
+            string pfx = Field(form, "pfx");
+            if (pfx != null)
+            {
+                using (var file = CertificateFile.Open(pfx, Field(form, "password")))
+                    return Revocation(file.Certificate, file.Others);
+            }
+            using (var store = new X509Store(StoreName.My, StoreLocation.CurrentUser))
+            {
+                store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+                return Revocation(FindInStore(store, Field(form, "cert")), new X509Certificate2Collection());
+            }
+        }
+
+        /// Ask the issuers, online (OCSP or CRL, as each certificate says), whether the
+        /// certificate or one of the authorities above it has been revoked. Reads only
+        /// public certificates: a card isn't touched. Replies
+        /// {"revocation":"good"|"revoked"|"unknown","detail":...}.
+        static string Revocation(X509Certificate2 cert, X509Certificate2Collection extra)
+        {
+            var chain = new X509Chain();
+            try
+            {
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
+                chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
+                chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(20);
+                chain.ChainPolicy.ExtraStore.AddRange(extra);
+                chain.Build(cert);
+
+                X509ChainStatusFlags seen = X509ChainStatusFlags.NoError;
+                int count = chain.ChainElements.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    X509ChainElement element = chain.ChainElements[i];
+                    if (i == count - 1 && IsSelfIssued(element.Certificate)) break; // roots aren't revoked; they are trusted or not
+                    foreach (X509ChainStatus status in element.ChainElementStatus)
+                    {
+                        if ((status.Status & X509ChainStatusFlags.Revoked) != 0)
+                        {
+                            return RevocationReply("revoked", i == 0
+                                ? "This certificate has been revoked, so it can't be used to sign anymore."
+                                : "The authority that issued this certificate (" + element.Certificate.GetNameInfo(X509NameType.SimpleName, false)
+                                    + ") has been revoked, so the certificate can't be used to sign anymore.");
+                        }
+                        seen |= status.Status;
+                    }
+                }
+                foreach (X509ChainStatus status in chain.ChainStatus) seen |= status.Status;
+
+                // The likeliest cause first: Windows doesn't ask about certificates from an
+                // authority it doesn't trust, and reports that as "offline".
+                string unknown = null;
+                if (count == 0 || !IsSelfIssued(chain.ChainElements[count - 1].Certificate) || (seen & X509ChainStatusFlags.PartialChain) != 0)
+                    unknown = "The certificate of the authority that issued it couldn't be found.";
+                else if ((seen & X509ChainStatusFlags.UntrustedRoot) != 0)
+                    unknown = "It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.";
+                else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
+                    unknown = "Its issuer's revocation service couldn't be reached. Check your internet connection.";
+                else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
+                    unknown = "Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.";
+                return unknown == null ? RevocationReply("good", null) : RevocationReply("unknown", unknown);
+            }
+            finally
+            {
+                chain.Reset();
+            }
+        }
+
+        static string RevocationReply(string result, string detail)
+        {
+            return "{\"revocation\":" + Json(result) + (detail != null ? ",\"detail\":" + Json(detail) : "") + "}";
+        }
+
         // ---- Certificate files (.pfx / .p12) ----
 
         sealed class CertificateFile : IDisposable
@@ -589,7 +704,7 @@ namespace PdfToolSigning
 
         // ---- Errors ----
 
-        sealed class SigningException : Exception
+        internal sealed class SigningException : Exception
         {
             public readonly string Code;
             public SigningException(string code, string message) : base(message) { Code = code; }
@@ -763,7 +878,7 @@ namespace PdfToolSigning
     {
         const string Data = "1.2.840.113549.1.7.1";
         const string SignedDataType = "1.2.840.113549.1.7.2";
-        const string Sha256 = "2.16.840.1.101.3.4.2.1";
+        internal const string Sha256 = "2.16.840.1.101.3.4.2.1";
 
         /// contentType, messageDigest and signingCertificateV2, the attributes PAdES requires.
         /// (PAdES carries the signing time in the PDF instead of a signing-time attribute.)
@@ -778,22 +893,38 @@ namespace PdfToolSigning
                 Der.Sequence(Der.Oid("1.2.840.113549.1.9.16.2.47"), Der.Set(Der.Sequence(Der.Sequence(Der.Sequence(Der.OctetString(certHash)))))));
         }
 
-        public static byte[] SignedData(X509Certificate2 cert, List<X509Certificate2> chain, byte[] signedAttributes, byte[] signature, bool ec)
+        /// The signature as CMS stores it: RSA as is, ECDSA as a DER SEQUENCE.
+        public static byte[] SignatureValue(byte[] raw, bool ec)
+        {
+            return ec ? EcdsaToDer(raw) : raw;
+        }
+
+        /// A timestamp token as the unsigned attribute id-aa-signatureTimeStampToken.
+        public static byte[] TimestampAttribute(byte[] token)
+        {
+            return Der.Sequence(Der.Oid("1.2.840.113549.1.9.16.2.14"), Der.Set(token));
+        }
+
+        public static byte[] SignedData(X509Certificate2 cert, List<X509Certificate2> chain, byte[] signedAttributes, byte[] signature, bool ec,
+            byte[] unsignedAttributes)
         {
             byte[] issuer, serial;
             IssuerAndSerial(cert.RawData, out issuer, out serial);
             byte[] signatureAlgorithm = ec
                 ? Der.Sequence(Der.Oid("1.2.840.10045.4.3.2"))
                 : Der.Sequence(Der.Oid("1.2.840.113549.1.1.11"), Der.Null);
-            if (ec) signature = EcdsaToDer(signature);
 
-            byte[] signerInfo = Der.Sequence(
+            var signerParts = new List<byte[]>
+            {
                 Der.Integer(1),
                 Der.Sequence(issuer, serial),
                 Der.Sequence(Der.Oid(Sha256)),
                 Der.WithTag(0xA0, signedAttributes),
                 signatureAlgorithm,
-                Der.OctetString(signature));
+                Der.OctetString(signature),
+            };
+            if (unsignedAttributes != null) signerParts.Add(Der.WithTag(0xA1, unsignedAttributes));
+            byte[] signerInfo = Der.Sequence(signerParts.ToArray());
 
             var certs = new List<byte[]> { cert.RawData };
             foreach (X509Certificate2 c in chain) certs.Add(c.RawData);
@@ -836,6 +967,165 @@ namespace PdfToolSigning
             Array.Copy(raw, 0, r, 0, half);
             Array.Copy(raw, half, s, 0, half);
             return Der.Sequence(Der.UnsignedInteger(r), Der.UnsignedInteger(s));
+        }
+    }
+
+    /// Trusted timestamps (RFC 3161) from a timestamp authority, for PAdES baseline B-T.
+    static class Timestamp
+    {
+        const string TstInfoType = "1.2.840.113549.1.9.16.1.4";
+
+        /// Ask the authority at url to timestamp a SHA-256 hash. Returns its TimeStampToken,
+        /// once checked: validly signed, for this hash and this request.
+        public static byte[] Request(string url, byte[] hash)
+        {
+            Uri uri;
+            if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                throw new SigningService.SigningException("timestamp", "The timestamp server's address isn't a web address (http:// or https://).");
+            var nonce = new byte[8];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
+            nonce[0] = (byte)((nonce[0] & 0x7f) | 0x01);
+            byte[] request = Der.Sequence(
+                Der.Integer(1),
+                Der.Sequence(Der.Sequence(Der.Oid(Cms.Sha256)), Der.OctetString(hash)),
+                Der.UnsignedInteger(nonce),
+                Der.Boolean(true)); // certReq: include the authority's certificate in the token
+
+            string server = "The timestamp server " + uri.Host;
+            byte[] reply;
+            try
+            {
+                reply = Post(uri, request);
+            }
+            catch (WebException ex)
+            {
+                var answer = ex.Response as HttpWebResponse;
+                if (answer != null)
+                {
+                    int code = (int)answer.StatusCode;
+                    answer.Close();
+                    throw new SigningService.SigningException("timestamp", server + " turned the request down (HTTP error " + code + "). Check its address.");
+                }
+                throw new SigningService.SigningException("timestamp", server + " couldn't be reached: " + ex.Message);
+            }
+            catch (IOException ex)
+            {
+                throw new SigningService.SigningException("timestamp", server + " couldn't be reached: " + ex.Message);
+            }
+            try
+            {
+                return Token(reply, hash, nonce, server);
+            }
+            catch (FormatException)
+            {
+                throw new SigningService.SigningException("timestamp", server + " sent an answer that isn't a timestamp.");
+            }
+            catch (CryptographicException)
+            {
+                throw new SigningService.SigningException("timestamp", server + " sent a timestamp that isn't validly signed.");
+            }
+        }
+
+        static byte[] Post(Uri uri, byte[] body)
+        {
+            // Programs built without a target framework default to old TLS versions; https servers need 1.2.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(uri);
+            request.Method = "POST";
+            request.ContentType = "application/timestamp-query";
+            request.Accept = "application/timestamp-reply";
+            request.UserAgent = "PDF Tool";
+            request.Timeout = 20000;
+            request.ReadWriteTimeout = 20000;
+            request.ContentLength = body.Length;
+            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (Stream stream = response.GetResponseStream())
+            using (var buffer = new MemoryStream())
+            {
+                var chunk = new byte[8192];
+                int n;
+                while ((n = stream.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    buffer.Write(chunk, 0, n);
+                    if (buffer.Length > (1 << 20)) throw new IOException("Its answer is too large.");
+                }
+                return buffer.ToArray();
+            }
+        }
+
+        static byte[] Token(byte[] reply, byte[] hash, byte[] nonce, string server)
+        {
+            byte tag;
+            int start, length, statusStart, statusLength, valueStart, valueLength;
+            Der.Read(reply, 0, out tag, out start, out length);                            // TimeStampResp
+            int end = start + length;
+            int next = Der.Read(reply, start, out tag, out statusStart, out statusLength); // PKIStatusInfo
+            Der.Read(reply, statusStart, out tag, out valueStart, out valueLength);        // status
+            int status = 0;
+            for (int i = 0; i < valueLength && i < 4; i++) status = (status << 8) | reply[valueStart + i];
+            if (tag != 0x02 || status > 1 || next >= end)                                  // 0 granted, 1 granted with changes
+                throw new SigningService.SigningException("timestamp", server + " refused to timestamp the signature (status " + status + ").");
+            byte[] token = Der.Slice(reply, next, Der.Read(reply, next, out tag, out start, out length));
+
+            var signed = new SignedCms();
+            signed.Decode(token);
+            signed.CheckSignature(true); // the authority's signature over the time and the hash
+            if (signed.ContentInfo.ContentType.Value != TstInfoType) throw new FormatException("Not a timestamp.");
+            byte[] info = Unwrap(signed.ContentInfo.Content);
+
+            // TSTInfo: version, policy, messageImprint, serialNumber, genTime, then optionally accuracy, ordering, nonce...
+            Der.Read(info, 0, out tag, out start, out length);
+            int infoEnd = start + length;
+            int pos = Der.Read(info, start, out tag, out valueStart, out valueLength);   // version
+            pos = Der.Read(info, pos, out tag, out valueStart, out valueLength);         // policy
+            int imprintStart, imprintLength;
+            pos = Der.Read(info, pos, out tag, out imprintStart, out imprintLength);     // messageImprint
+            int hashed = Der.Read(info, imprintStart, out tag, out valueStart, out valueLength);
+            Der.Read(info, hashed, out tag, out valueStart, out valueLength);
+            if (!SameInteger(info, valueStart, valueLength, hash, false))
+                throw new SigningService.SigningException("timestamp", server + " timestamped something other than this signature.");
+            pos = Der.Read(info, pos, out tag, out valueStart, out valueLength);         // serialNumber
+            pos = Der.Read(info, pos, out tag, out valueStart, out valueLength);         // genTime
+            while (pos < infoEnd)
+            {
+                int after = Der.Read(info, pos, out tag, out valueStart, out valueLength);
+                if (tag == 0x02) // nonce: the first INTEGER after genTime
+                {
+                    if (SameInteger(info, valueStart, valueLength, nonce, true)) return token;
+                    break;
+                }
+                pos = after;
+            }
+            throw new SigningService.SigningException("timestamp", server + " answered a different request.");
+        }
+
+        /// .NET Framework gives the content of non-data types with its OCTET STRING wrapper.
+        static byte[] Unwrap(byte[] content)
+        {
+            if (content.Length > 2 && content[0] == 0x04)
+            {
+                byte tag;
+                int start, length;
+                Der.Read(content, 0, out tag, out start, out length);
+                if (start + length == content.Length) return Der.Slice(content, start, start + length);
+            }
+            return content;
+        }
+
+        /// Compare bytes; as integers, ignoring leading zeros.
+        static bool SameInteger(byte[] data, int start, int length, byte[] expected, bool asInteger)
+        {
+            int skipData = 0, skipExpected = 0;
+            if (asInteger)
+            {
+                while (skipData < length - 1 && data[start + skipData] == 0) skipData++;
+                while (skipExpected < expected.Length - 1 && expected[skipExpected] == 0) skipExpected++;
+            }
+            if (length - skipData != expected.Length - skipExpected) return false;
+            for (int i = 0; i < length - skipData; i++)
+                if (data[start + skipData + i] != expected[skipExpected + i]) return false;
+            return true;
         }
     }
 
@@ -887,6 +1177,8 @@ namespace PdfToolSigning
         }
 
         public static byte[] OctetString(byte[] data) { return WithTag(0x04, data); }
+
+        public static byte[] Boolean(bool value) { return new byte[] { 0x01, 0x01, (byte)(value ? 0xFF : 0x00) }; }
 
         public static byte[] Integer(int value) { return UnsignedInteger(new[] { (byte)value }); }
 

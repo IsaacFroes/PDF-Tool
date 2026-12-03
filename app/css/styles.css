@@ -751,6 +751,9 @@ select:disabled { opacity: 0.5; }
 .stamp-preview svg { display: block; max-width: 100%; max-height: 100%; font-family: Helvetica, Arial, sans-serif; }
 .stamp-place { display: grid; gap: 8px; justify-items: start; min-width: 0; color: var(--text-2); font-size: 13px; }
 #place-summary.warning { color: var(--danger); }
+.tsa-row { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+#tsa-url:disabled { opacity: 0.5; }
+.stamp-preview:disabled { cursor: default; border-color: var(--border-strong); }
 .stamp-show { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 0 18px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .stamp-show legend { padding: 0; margin-bottom: 4px; }
 .field > .checkbox { padding: 0; font-size: 12.5px; font-weight: 550; color: var(--text-2); }
@@ -902,6 +905,7 @@ body.asking .busy { visibility: hidden; }
   .stamp-setup { flex-direction: column; align-items: stretch; }
   .stamp-preview { width: 100%; }
   .stamp-show { grid-template-columns: repeat(2, auto); }
+  .tsa-row { grid-template-columns: 1fr; gap: 6px; }
   /* Two columns of pages that fill the width. */
   .grid {
     --thumb: calc((100vw - 32px - 14px) / 2 - 27px);

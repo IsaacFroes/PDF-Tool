@@ -4,12 +4,12 @@ import { state, selectedPages, indexOfPage } from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
 import {
-  listCertificates, openCertificateFile, signPdf, isCardSigner, removeSignatureFields,
-  signatureStamps, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
+  listCertificates, openCertificateFile, checkCertificate, signPdf, isCardSigner, removeSignatureFields, emptySignatureFields,
+  signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
 } from './sign.js';
 import { renderPage } from './render.js';
 import { visualSize } from './geometry.js';
-import { toast, withBusy } from './ui.js';
+import { confirmDialog, toast, withBusy } from './ui.js';
 import {
   $, clamp, normAngle, plural, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
   pickSaveLocation, pickFolder, writeToHandle, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
@@ -120,7 +120,15 @@ async function savePdf(pages, name, handle, options = {}, signing = null) {
         base = await doc.save();
       }
       progress(0.9, isCardSigner(signing.signer) ? 'Signing with your card… If Windows asks for your PIN, enter it in its window.' : 'Signing…');
-      return signPdf(base, signing.signer, signing.options);
+      return signPdf(base, signing.signer, {
+        ...signing.options,
+        onTimestampError: (message) =>
+          confirmDialog({
+            title: 'No timestamp',
+            message: `The signature is ready, but it couldn’t be timestamped. ${message}\n\nSave it without a timestamp? The signature is still valid; its time is then your computer’s.`,
+            okText: 'Save without timestamp',
+          }),
+      });
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
     if (handle) await writeToHandle(handle, blob);
@@ -160,7 +168,7 @@ async function readSource(source) {
 
 // ---- Digital signature (part of the Save dialog) ----
 
-const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null };
+const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA };
 const signEls = {
   on: $('#sign-on'),
   group: $('#sign-group'),
@@ -170,7 +178,12 @@ const signEls = {
   pfx: $('#pfx-file'),
   password: $('#pfx-password'),
   note: $('#sign-note'),
+  fieldRow: $('#sign-field-row'),
+  field: $('#sign-field'),
   preview: $('#stamp-preview'),
+  placeOpen: $('#place-open'),
+  tsaOn: $('#tsa-on'),
+  tsa: $('#tsa-url'),
   summary: $('#place-summary'),
   show: [...saveForm.querySelectorAll('input[name="stamp-show"]')],
   reason: $('#sign-reason'),
@@ -191,6 +204,8 @@ function openSignOptions(sign) {
   for (const box of signEls.show) box.checked = Boolean(show[box.value]);
   signEls.reason.value = p.reason;
   signEls.location.value = p.location;
+  signEls.tsaOn.checked = p.tsaOn;
+  signEls.tsa.value = p.tsa || DEFAULT_TSA;
   signEls.password.value = '';
   showSignError(null);
   // Look again each time: a card may have been inserted since.
@@ -204,8 +219,10 @@ function syncSignControls() {
   signEls.ok.querySelector('use').setAttribute('href', on ? '#i-pen' : '#i-download');
   signEls.ok.querySelector('span').textContent = on ? 'Sign and save' : 'Save';
   signEls.file.hidden = chosenCertificate() !== 'file';
+  signEls.tsa.disabled = !signEls.tsaOn.checked;
   if (on) {
     updateSignNote();
+    updateFieldChoice();
     updateStampPreview();
   }
   if (on && certs.status === 'idle') loadCertificates();
@@ -256,6 +273,33 @@ function updateSignNote() {
   signEls.note.classList.toggle('warning', warning);
 }
 
+const fieldKey = (f) => f.ref.join(' ');
+
+/**
+ * Offer the PDF's empty signature fields, when it is signed as it is: the first
+ * one is chosen at first, as that's where the document expects a signature.
+ */
+function updateFieldChoice() {
+  const original = unchangedSource(pagesToSave(), formChanges());
+  const fields = original ? (original.emptyFields ??= emptySignatureFields(original.lib)) : [];
+  signEls.fieldRow.hidden = !fields.length;
+  const keys = fields.map(fieldKey).join('|');
+  if (signEls.field.dataset.keys === keys) return;
+  signEls.field.dataset.keys = keys;
+  signEls.field.replaceChildren(
+    ...fields.map((f) => new Option(`The field “${f.name}”, page ${f.page + 1}`, fieldKey(f))),
+    new Option('A new stamp, where I choose', ''),
+  );
+  signEls.field.value = fields.length ? fieldKey(fields[0]) : '';
+}
+
+/** The empty signature field chosen to sign in, or null for a new stamp. */
+function chosenField() {
+  if (signEls.fieldRow.hidden || !signEls.field.value) return null;
+  const original = unchangedSource(pagesToSave(), formChanges());
+  return original?.emptyFields?.find((f) => fieldKey(f) === signEls.field.value) ?? null;
+}
+
 /** Show the stamp as it will look, at the size it will have. */
 function updateStampPreview() {
   const pages = pagesToSave();
@@ -265,7 +309,10 @@ function updateStampPreview() {
     signEls.summary.textContent = '';
     return;
   }
-  const where = resolvePlacement(pages);
+  const field = chosenField();
+  const where = field ? { ...field, index: field.page, how: 'field' } : resolvePlacement(pages);
+  signEls.preview.disabled = Boolean(field);
+  signEls.placeOpen.hidden = Boolean(field);
   const layout = stampLayout(previewItems(), where.w, where.h);
   const room = [(signEls.preview.clientWidth || 220) - 18, (signEls.preview.clientHeight || 96) - 18];
   const k = Math.min(room[0] / where.w, room[1] / where.h);
@@ -274,12 +321,13 @@ function updateStampPreview() {
   svg.setAttribute('height', Math.round(where.h * k));
   svg.innerHTML = stampSvg(layout);
   const how =
+    where.how === 'field' ? `, in the field “${field.name}”` :
     where.covers ? ', over another signature’s stamp' :
     where.moved ? ', beside the signatures already there' :
     where.how === 'saved' ? ', where you signed last time' :
     where.how === 'default' ? ', bottom right' : '';
   signEls.summary.textContent = `Page ${where.index + 1} of ${pages.length}${how}`;
-  signEls.summary.classList.toggle('warning', where.covers);
+  signEls.summary.classList.toggle('warning', Boolean(where.covers));
 }
 
 function showSignError(message) {
@@ -412,22 +460,61 @@ async function prepareSigning(pages, saveOptions) {
   if (Date.now() > Date.parse(signer.notAfter)) return failSigning(`This certificate expired on ${formatDay(signer.notAfter)}.`);
   if (Date.now() < Date.parse(signer.notBefore)) return failSigning(`This certificate isn't valid until ${formatDay(signer.notBefore)}.`);
 
-  const where = resolvePlacement(pages);
+  const tsa = signEls.tsa.value.trim();
+  if (signEls.tsaOn.checked && !/^https?:\/\/\S+$/i.test(tsa)) return failSigning('Enter the address of the timestamp server, such as http://… or https://…');
+
+  // Has the certificate been revoked? Its issuer says, online.
+  let verdict;
+  try {
+    verdict = await whileChecking(() => checkCertificate(signer));
+  } catch (err) {
+    if (err.code !== 'unsupported') return failSigning(err.message);
+  }
+  if (verdict?.revocation === 'revoked') return failSigning(verdict.detail);
+  if (verdict?.revocation === 'unknown') {
+    const go = await confirmDialog({
+      title: 'Couldn’t check the certificate',
+      message: `PDF Tool couldn’t confirm online that this certificate hasn’t been revoked. ${verdict.detail}\n\nSign with it anyway?`,
+      okText: 'Sign anyway',
+    });
+    if (!go) return null;
+  }
+
+  const field = chosenField();
+  const where = field ? null : resolvePlacement(pages);
   const options = {
-    place: { page: where.index, w: where.w, h: where.h, fx: where.fx, fy: where.fy },
+    field: field?.ref ?? null,
+    place: where && { page: where.index, w: where.w, h: where.h, fx: where.fx, fy: where.fy },
     show: stampShow(),
     reason: signEls.reason.value.trim(),
     location: signEls.location.value.trim(),
+    tsa: signEls.tsaOn.checked ? tsa : '',
   };
-  // Next time, start from everything used this time.
+  // Next time, start from everything used this time (a field is the document's, not a place to remember).
+  const saved = prefs.get('sign', SIGN_DEFAULTS);
   prefs.set('sign', {
     cert: choice,
     reason: options.reason,
     location: options.location,
     show: options.show,
-    place: rememberedPlace(where, pages.length),
+    place: where ? rememberedPlace(where, pages.length) : saved.place,
+    tsaOn: signEls.tsaOn.checked,
+    tsa: tsa || DEFAULT_TSA,
   });
   return { signer, options };
+}
+
+/** Run a check with the Sign button showing that it's busy. */
+async function whileChecking(work) {
+  const label = signEls.ok.querySelector('span');
+  signEls.ok.disabled = true;
+  label.textContent = 'Checking the certificate…';
+  try {
+    return await work();
+  } finally {
+    signEls.ok.disabled = false;
+    syncSignControls();
+  }
 }
 
 function failSigning(message) {

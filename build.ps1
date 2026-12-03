@@ -94,7 +94,7 @@ Copy-Item (Join-Path $root 'app') $stage -Recurse
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'server.py') $stage
 
 Write-Step 'Compiling PDF Tool.exe'
-Invoke-Csc -Out (Join-Path $stage 'PDF Tool.exe') -Sources "$packaging\launcher.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll'
+Invoke-Csc -Out (Join-Path $stage 'PDF Tool.exe') -Sources "$packaging\launcher.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll'
 
 Write-Step 'Creating the portable ZIP'
 $portable = Join-Path $distDir "PDF-Tool-$Version-portable.zip"

@@ -48,7 +48,7 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer). PDF Tool remembers all of this for next time. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp is added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
 
@@ -78,7 +78,23 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   the one for logging in. Windows asks for the PIN in its own window.
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
-  check. They have no trusted timestamp, since that needs an online service.
+  check.
+- **Trusted timestamp** (on by default): a timestamp server certifies, with
+  its own clock, when you signed (PAdES B-T), so the time doesn't depend on
+  your computer's. It needs internet, and the server receives only a
+  fingerprint of the signature, never the document. The default is Sectigo's
+  qualified service (free, recognised in the EU); you can type another
+  RFC 3161 server, such as ACCV's (`http://tss.accv.es:8318/tsa`). If it
+  can't be reached, PDF Tool asks whether to save without a timestamp.
+- **Revoked certificates:** before signing, PDF Tool asks the certificate's
+  issuer online (OCSP or CRL, through Windows) whether it has been revoked. A
+  revoked certificate can't sign. If the answer can't be had (no internet, or
+  a certificate from an authority Windows doesn't trust), you're asked whether
+  to sign anyway.
+- **Signature fields:** a PDF prepared with empty signature fields (a box for
+  each person who signs) can be signed in them: choose the field under
+  **Sign in** in the Save dialog, and the stamp fills that box. Fields already
+  signed aren't offered.
 - **Several signatures:** open a signed PDF and sign it again, without changing
   its pages: your signature is added after the existing ones (as an incremental
   update) and they all stay valid. The Save dialog says when that's the case. A

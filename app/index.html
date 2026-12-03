@@ -233,6 +233,7 @@
               <p class="hint">Using a DNIe or another ID card? Put it in the reader and click Refresh. Windows asks for the PIN when you sign.</p>
               <p class="sign-note" id="sign-note" hidden></p>
               <span class="field-label">Signature stamp</span>
+              <label class="field" id="sign-field-row" hidden><span>Sign in</span><select id="sign-field"></select></label>
               <div class="stamp-setup">
                 <button class="stamp-preview" type="button" id="stamp-preview" title="Change where the signature goes and its size"><svg aria-hidden="true"></svg></button>
                 <div class="stamp-place">
@@ -254,6 +255,17 @@
                 <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="location"> Location</label><input id="sign-location" placeholder="Optional, e.g. a city" aria-label="Location"></div>
               </div>
               <p class="hint">The reason and location are stored in the signature even when the stamp doesn’t show them.</p>
+              <div class="tsa-row">
+                <label class="checkbox"><input type="checkbox" id="tsa-on"> Add a trusted timestamp</label>
+                <input id="tsa-url" list="tsa-servers" spellcheck="false" autocomplete="off" aria-label="Timestamp server">
+                <datalist id="tsa-servers">
+                  <option value="http://timestamp.sectigo.com/qualified">Sectigo, qualified in the EU</option>
+                  <option value="http://tss.accv.es:8318/tsa">ACCV, qualified in the EU (Spain)</option>
+                  <option value="http://timestamp.digicert.com">DigiCert</option>
+                  <option value="https://freetsa.org/tsr">FreeTSA</option>
+                </datalist>
+              </div>
+              <p class="hint">A timestamp server certifies, with its own trusted clock, when you signed. It needs internet and receives only a fingerprint of the signature, never the document. Before signing, PDF Tool also checks online that your certificate hasn’t been revoked.</p>
               <p class="field-error" id="sign-error" role="alert" hidden></p>
             </div>
           </div>

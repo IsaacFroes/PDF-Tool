@@ -9,7 +9,9 @@
 // PDF Tool's local helper (PDF Tool.exe, or server.py on Windows; see
 // packaging/signing.cs) receives only the SHA-256 digest of the bytes being
 // signed and signs it with a certificate installed in Windows, one on an ID
-// card such as the Spanish DNIe, or a .pfx/.p12 file.
+// card such as the Spanish DNIe, or a .pfx/.p12 file. It can also check that
+// the certificate isn't revoked, and get the signature timestamped by a
+// timestamp authority (PAdES B-T), which receives only a hash of the signature.
 
 import {
   PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef,
@@ -17,8 +19,11 @@ import {
 } from '../vendor/pdf-lib.esm.min.js';
 import { clamp, escapeHtml, normAngle } from './util.js';
 
-/** Room reserved in the PDF for the signature (a CMS structure with the certificate chain). */
-const SIGNATURE_BYTES = 16384;
+/** Room reserved in the PDF for the signature (a CMS structure with the certificate chain), in bytes. */
+const RESERVE = { plain: 16384, timestamped: 24576 };
+
+/** A timestamp authority that is free to use and qualified under the EU's eIDAS rules. */
+export const DEFAULT_TSA = 'http://timestamp.sectigo.com/qualified';
 const BYTE_RANGE_PLACEHOLDER = '[ 0 /********** /********** /********** ]';
 
 export class SignError extends Error {
@@ -37,6 +42,7 @@ const MESSAGES = {
   blocked: "The card's PIN is blocked. A DNIe can be unblocked at a DNIe update point (PAD) at a police station that issues them.",
   card: "The card couldn't be read. Check that the reader is connected and the card is inserted, then try again.",
   key: "This certificate's private key isn't available. If it's on a card, insert the card and try again.",
+  'not-found': "That certificate is no longer installed. If it's on a card, insert the card and try again.",
   damaged: "This PDF's internal structure is damaged, so a signature can't be added to it as it is.",
 };
 
@@ -81,6 +87,14 @@ export async function openCertificateFile(file, password) {
 
 export const isCardSigner = (signer) => signer.kind === 'dnie' || signer.kind === 'card';
 
+/**
+ * Ask the certificate's issuers, online, whether it has been revoked. Resolves to
+ * { revocation: 'good' | 'revoked' | 'unknown', detail }. The card isn't used.
+ */
+export function checkCertificate(signer) {
+  return call('check', signer.pfx ? { pfx: signer.pfx, password: signer.password } : { cert: signer.id });
+}
+
 // ---- Signatures already in a PDF ----
 
 /**
@@ -122,32 +136,106 @@ export function signatureInfo(doc) {
 export function signatureStamps(doc, index) {
   const page = doc.getPages()[index];
   const annots = page?.node.Annots();
-  if (!annots) return [];
-  const rot = normAngle(page.getRotation().angle);
-  const box = page.getCropBox();
-  const VH = rot % 180 === 0 ? box.height : box.width;
-  // The inverse of drawStamp's toPage: page coordinates to the displayed page.
-  const toView = (X, Y) => {
-    const [u, v] = [X - box.x, Y - box.y];
-    const [x, fromBottom] =
-      rot === 90 ? [v, box.width - u] : rot === 180 ? [box.width - u, box.height - v] : rot === 270 ? [box.height - v, u] : [u, v];
-    return [x, VH - fromBottom];
-  };
   const stamps = [];
-  for (let i = 0; i < annots.size(); i++) {
+  for (let i = 0; i < (annots?.size() ?? 0); i++) {
     try {
       const annot = annots.lookup(i);
       if (!(annot instanceof PDFDict) || !isSignatureField(annot)) continue;
-      const rect = annot.lookup(PDFName.of('Rect'), PDFArray).asRectangle();
-      const [x1, y1] = toView(rect.x, rect.y);
-      const [x2, y2] = toView(rect.x + rect.width, rect.y + rect.height);
-      const stamp = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+      const stamp = viewRect(page, annot.lookup(PDFName.of('Rect'), PDFArray).asRectangle());
       if (stamp.w > 1 && stamp.h > 1) stamps.push(stamp); // invisible signatures have an empty Rect
     } catch {
       /* an annotation without a usable Rect */
     }
   }
   return stamps;
+}
+
+/**
+ * The signature fields nobody has signed yet, where a signature can go:
+ * [{ ref, widget, name, page, x, y, w, h }]. ref and widget are [number,
+ * generation] of the field and of its widget annotation (often the same
+ * object); the box is in points of the page as displayed, from its top-left corner.
+ */
+export function emptySignatureFields(doc) {
+  const found = [];
+  const T = PDFName.of('T');
+  const Kids = PDFName.of('Kids');
+  let pages;
+  const pageOf = new Map(); // widget ref -> page index
+  try {
+    pages = doc.getPages();
+    pages.forEach((page, i) => {
+      const annots = page.node.Annots();
+      for (let k = 0; k < (annots?.size() ?? 0); k++) {
+        const ref = annots.get(k);
+        if (ref instanceof PDFRef) pageOf.set(ref, i);
+      }
+    });
+  } catch {
+    return found;
+  }
+  const visit = (list, prefix, depth) => {
+    if (!(list instanceof PDFArray) || depth > 16) return;
+    for (let i = 0; i < list.size(); i++) {
+      try {
+        const ref = list.get(i);
+        const field = list.lookup(i);
+        if (!(ref instanceof PDFRef) || !(field instanceof PDFDict)) continue;
+        const partial = field.lookup(T);
+        const name = [prefix, partial instanceof PDFString || partial instanceof PDFHexString ? partial.decodeText() : ''].filter(Boolean).join('.');
+        const kids = field.lookup(Kids);
+        const isKids = kids instanceof PDFArray && kids.size() > 0;
+        // Kids with names are fields of their own; nameless ones are this field's widgets.
+        if (isKids && kids.asArray().some((_, k) => kids.lookup(k) instanceof PDFDict && kids.lookup(k).has(T))) {
+          visit(kids, name, depth + 1);
+          continue;
+        }
+        if (!isSignatureField(field) || field.lookup(PDFName.of('V')) instanceof PDFDict) continue;
+        const widgetRef = isKids ? kids.get(0) : ref;
+        const widget = isKids ? kids.lookup(0) : field;
+        if (!(widgetRef instanceof PDFRef) || !(widget instanceof PDFDict)) continue;
+        const flags = widget.lookup(PDFName.of('F'));
+        if (flags instanceof PDFNumber && flags.asNumber() & 2) continue; // hidden
+        let page = pageOf.get(widgetRef);
+        if (page === undefined) page = pages.findIndex((p) => p.ref === widget.get(PDFName.of('P')));
+        if (!(page >= 0)) continue;
+        const box = viewRect(pages[page], widget.lookup(PDFName.of('Rect'), PDFArray).asRectangle());
+        if (box.w < 4 || box.h < 4) continue; // a field meant for an invisible signature
+        found.push({ ref: [ref.objectNumber, ref.generationNumber], widget: [widgetRef.objectNumber, widgetRef.generationNumber], name: name || 'Signature', page, ...box });
+      } catch {
+        /* a field that can't be used */
+      }
+    }
+  };
+  try {
+    visit(doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict)?.lookup(PDFName.of('Fields')), '', 0);
+  } catch {
+    /* no usable form */
+  }
+  return found;
+}
+
+/** A rectangle in a page's own coordinates, as { x, y, w, h } on the page as displayed, from its top-left corner. */
+function viewRect(page, rect) {
+  const rot = normAngle(page.getRotation().angle);
+  const box = page.getCropBox();
+  const VH = rot % 180 === 0 ? box.height : box.width;
+  // The inverse of drawStamp's toPage.
+  const toView = (X, Y) => {
+    const [u, v] = [X - box.x, Y - box.y];
+    const [x, fromBottom] =
+      rot === 90 ? [v, box.width - u] : rot === 180 ? [box.width - u, box.height - v] : rot === 270 ? [box.height - v, u] : [u, v];
+    return [x, VH - fromBottom];
+  };
+  const [x1, y1] = toView(rect.x, rect.y);
+  const [x2, y2] = toView(rect.x + rect.width, rect.y + rect.height);
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+}
+
+/** The size of a page as displayed. */
+function viewSize(page) {
+  const box = page.getCropBox();
+  return normAngle(page.getRotation().angle) % 180 === 0 ? [box.width, box.height] : [box.height, box.width];
 }
 
 /**
@@ -179,12 +267,19 @@ function isSignatureField(dict) {
 /**
  * Sign the PDF in bytes and return the signed PDF: bytes followed by an update
  * holding the signature. Options:
- *   place: { page, w, h, fx, fy }  where the stamp goes (see fitSpot)
+ *   field: [number, generation] of an empty signature field to sign in (see
+ *          emptySignatureFields), or else
+ *   place: { page, w, h, fx, fy }  where a new stamp goes (see fitSpot)
  *   show: which details the stamp shows (see STAMP_DEFAULTS)
  *   reason, location: optional text stored with the signature
+ *   tsa: address of a timestamp authority, to timestamp the signature
+ *   onTimestampError(message): when the timestamp fails; resolves to true to
+ *          save the signature without one, false to cancel
  */
-export async function signPdf(bytes, signer, { place, show = STAMP_DEFAULTS, reason = '', location = '' }) {
+export async function signPdf(bytes, signer, options) {
+  const { place = null, field = null, show = STAMP_DEFAULTS, reason = '', location = '', tsa = '', onTimestampError = null } = options;
   const date = new Date();
+  const reserve = tsa ? RESERVE.timestamped : RESERVE.plain;
   const previous = lastCrossReference(bytes);
   const doc = await PDFDocument.load(bytes, { updateMetadata: false });
   const { context } = doc;
@@ -195,10 +290,19 @@ export async function signPdf(bytes, signer, { place, show = STAMP_DEFAULTS, rea
   const changed = new Set(); // refs of existing objects the update rewrites
 
   const pages = doc.getPages();
-  const page = pages[clamp(place.page, 0, pages.length - 1)];
-  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), place.w, place.h);
-  const stamp = drawStamp(context, page, layout, place);
-  addSignatureField(doc, changed, page, stamp, signer, { reason, location, date });
+  const target = field ? emptySignatureFields(doc).find((f) => f.ref[0] === field[0] && f.ref[1] === field[1]) : null;
+  if (field && !target) throw new SignError('failed', 'The signature field to sign in is no longer in the PDF.');
+  const page = pages[target ? target.page : clamp(place.page, 0, pages.length - 1)];
+  let spot = place;
+  if (target) {
+    const [vw, vh] = viewSize(page);
+    spot = { w: target.w, h: target.h, fx: vw > target.w ? target.x / (vw - target.w) : 0, fy: vh > target.h ? target.y / (vh - target.h) : 0 };
+  }
+  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), spot.w, spot.h);
+  const stamp = drawStamp(context, page, layout, spot);
+  const signature = addSignature(context, signer, { reason, location, date, reserve });
+  if (target) fillSignatureField(doc, changed, page, target, stamp, signature);
+  else addSignatureField(doc, changed, page, stamp, signature);
 
   const separator = bytes[bytes.length - 1] === 0x0a || bytes[bytes.length - 1] === 0x0d ? '' : '\n';
   const update = writeUpdate(context, changed, firstNew, previous, bytes.length + separator.length);
@@ -207,38 +311,44 @@ export async function signPdf(bytes, signer, { place, show = STAMP_DEFAULTS, rea
   out.set(ascii(separator), bytes.length);
   out.set(update, bytes.length + separator.length);
 
-  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length);
+  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
   const signed = new Uint8Array(out.length - (contentsEnd - contentsStart));
   signed.set(out.subarray(0, contentsStart));
   signed.set(out.subarray(contentsEnd), contentsStart);
   const digest = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', signed)));
 
   const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
-  const { cms } = await call('sign', request);
+  if (tsa) request.tsa = tsa;
+  const { cms, timestampError } = await call('sign', request);
+  if (timestampError && !(await onTimestampError?.(timestampError))) throw new SignError('cancelled', MESSAGES.cancelled);
   const hex = toHex(base64ToBytes(cms));
-  if (hex.length > SIGNATURE_BYTES * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
+  if (hex.length > reserve * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
   for (let i = 0; i < hex.length; i++) out[contentsStart + 1 + i] = hex.charCodeAt(i);
   return out;
 }
 
-function addSignatureField(doc, changed, page, stamp, signer, { reason, location, date }) {
-  const { context, catalog } = doc;
-  const signature = context.register(
+/** The signature dictionary, with placeholders for the byte range and the signature. */
+function addSignature(context, signer, { reason, location, date, reserve }) {
+  return context.register(
     context.obj({
       Type: 'Sig',
       Filter: 'Adobe.PPKLite',
       SubFilter: 'ETSI.CAdES.detached',
       // Becomes "[ 0 /********** /********** /********** ]", rewritten once the offsets are known.
       ByteRange: [0, '**********', '**********', '**********'],
-      Contents: PDFHexString.of('0'.repeat(SIGNATURE_BYTES * 2)),
+      Contents: PDFHexString.of('0'.repeat(reserve * 2)),
       M: PDFString.fromDate(date),
       Name: PDFHexString.fromText(signer.name),
       Reason: reason ? PDFHexString.fromText(reason) : undefined,
       Location: location ? PDFHexString.fromText(location) : undefined,
     }),
   );
+}
 
-  const form = child(context, changed, { obj: catalog, ref: context.trailerInfo.Root }, 'AcroForm', () => context.obj({}));
+/** A new signature field with its stamp. */
+function addSignatureField(doc, changed, page, stamp, signature) {
+  const { context } = doc;
+  const form = signatureForm(doc, changed);
   const fields = child(context, changed, form, 'Fields', () => context.obj([]));
   const widget = context.register(
     context.obj({
@@ -254,10 +364,35 @@ function addSignatureField(doc, changed, page, stamp, signer, { reason, location
     }),
   );
   fields.obj.push(widget);
+  child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
+}
+
+/** Sign in a field the PDF already has: its value becomes the signature, its widget shows the stamp. */
+function fillSignatureField(doc, changed, page, target, stamp, signature) {
+  const { context } = doc;
+  const fieldRef = PDFRef.of(...target.ref);
+  const widgetRef = PDFRef.of(...target.widget);
+  context.lookup(fieldRef, PDFDict).set(PDFName.of('V'), signature);
+  changed.add(fieldRef);
+  const widget = context.lookup(widgetRef, PDFDict);
+  widget.set(PDFName.of('AP'), context.obj({ N: stamp.appearance }));
+  const flags = widget.lookup(PDFName.of('F'));
+  widget.set(PDFName.of('F'), PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | 4)); // print
+  changed.add(widgetRef);
+  signatureForm(doc, changed);
+  // A widget belongs in its page's annotations; add it if the PDF left it out.
+  const annots = page.node.Annots();
+  if (!annots?.asArray().includes(widgetRef)) child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widgetRef);
+}
+
+/** The PDF's form, marked as holding signatures. */
+function signatureForm(doc, changed) {
+  const { context, catalog } = doc;
+  const form = child(context, changed, { obj: catalog, ref: context.trailerInfo.Root }, 'AcroForm', () => context.obj({}));
   const flags = form.obj.lookup(PDFName.of('SigFlags'));
   form.obj.set(PDFName.of('SigFlags'), PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | 3));
   changed.add(form.ref);
-  child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
+  return form;
 }
 
 /**
@@ -372,12 +507,12 @@ function serialize(obj) {
 }
 
 /** Write the real ByteRange over the placeholder, which is after from. Returns where the signature's hex string starts and ends. */
-function fillByteRange(bytes, from) {
+function fillByteRange(bytes, from, reserve) {
   const at = indexOf(bytes, BYTE_RANGE_PLACEHOLDER, from);
   if (at < 0 || indexOf(bytes, BYTE_RANGE_PLACEHOLDER, at + 1) >= 0) throw new Error('The signature placeholder could not be found.');
   const marker = indexOf(bytes, '/Contents <', at);
   const contentsStart = marker + '/Contents '.length;
-  const contentsEnd = contentsStart + SIGNATURE_BYTES * 2 + 2;
+  const contentsEnd = contentsStart + reserve * 2 + 2;
   if (marker < 0 || bytes[contentsEnd - 1] !== 0x3e /* > */) throw new Error('The signature placeholder could not be found.');
 
   const range = `[0 ${contentsStart} ${contentsEnd} ${bytes.length - contentsEnd}`;
