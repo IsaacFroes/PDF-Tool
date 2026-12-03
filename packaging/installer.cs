@@ -1,0 +1,621 @@
+// PDF Tool setup and uninstaller.
+//
+// build.ps1 compiles this file twice:
+//  * PDF-Tool-<version>-Setup.exe embeds the program files as a ZIP and installs
+//    them for the current Windows user (no administrator rights needed).
+//  * Uninstall.exe has nothing embedded. It is installed with the program and
+//    removes it again (from Settings > Apps, or by running it).
+//
+// Command line:
+//   Setup.exe      [/quiet] [/dir=<folder>] [/nodesktop]
+//   Uninstall.exe  [/quiet]
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("PDF Tool Setup")]
+[assembly: AssemblyDescription("Installs PDF Tool")]
+
+static class Setup
+{
+    public const string AppName = "PDF Tool";
+    public const string ExeName = "PDF Tool.exe";
+    const string UninstallerName = "Uninstall.exe";
+    const string ManifestName = "install-manifest.txt";
+    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFTool";
+    const string PayloadResource = "PDFTool.payload.zip";
+    const string LogoResource = "PDFTool.logo.png";
+
+    public static string DefaultDir
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName); }
+    }
+
+    static string StartMenuShortcut
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppName + ".lnk"); }
+    }
+
+    static string DesktopShortcut
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"); }
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+
+        bool quiet = false, desktop = true, offscreen = false;
+        string dir = null, screenshot = null;
+        foreach (string arg in args)
+        {
+            string a = arg.ToLowerInvariant();
+            if (a == "/quiet" || a == "/silent" || a == "/s" || a == "--quiet") quiet = true;
+            else if (a == "/nodesktop") desktop = false;
+            else if (a.StartsWith("/dir=")) dir = arg.Substring(5).Trim('"');
+            else if (a.StartsWith("/screenshot=")) screenshot = arg.Substring(12).Trim('"'); // used by build checks
+            else if (a == "/offscreen") offscreen = true; // used by build checks
+        }
+
+        try
+        {
+            if (!HasResource(PayloadResource)) return Uninstall(quiet);
+            string target = dir ?? InstalledDir() ?? DefaultDir;
+            if (quiet)
+            {
+                Install(target, desktop, null);
+                return 0;
+            }
+            using (var form = new SetupForm(target))
+            {
+                if (screenshot != null)
+                {
+                    form.SaveScreenshot(screenshot);
+                    return 0;
+                }
+                if (offscreen) form.MoveOffscreen();
+                Application.Run(form);
+                return form.Succeeded ? 0 : 1;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!quiet) MessageBox.Show(ex.Message, AppName + " Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
+    }
+
+    // ---- Install ----
+
+    public static void Install(string dir, bool desktopShortcut, Action<int, string> progress)
+    {
+        dir = Normalize(dir);
+        Report(progress, 2, "Closing PDF Tool if it's open…");
+        StopRunning(dir);
+        Directory.CreateDirectory(dir);
+
+        // Remove the previous version's files so nothing stale is left behind.
+        RemoveInstalledFiles(dir);
+
+        var installed = new List<string>();
+        long bytes = 0;
+        using (Stream payload = OpenResource(PayloadResource))
+        using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+        {
+            int done = 0;
+            foreach (ZipArchiveEntry entry in zip.Entries)
+            {
+                string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
+                if (!IsInside(target, dir)) throw new InvalidDataException("Unexpected file in setup data: " + entry.FullName);
+                if (entry.Name.Length == 0)
+                {
+                    Directory.CreateDirectory(target);
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    entry.ExtractToFile(target, true);
+                    installed.Add(target.Substring(dir.Length + 1));
+                    bytes += entry.Length;
+                }
+                done++;
+                Report(progress, 5 + done * 85 / zip.Entries.Count, "Copying files…");
+            }
+        }
+        installed.Add(ManifestName);
+        File.WriteAllLines(Path.Combine(dir, ManifestName), installed.ToArray());
+
+        Report(progress, 92, "Creating shortcuts…");
+        string exe = Path.Combine(dir, ExeName);
+        CreateShortcut(StartMenuShortcut, exe, dir);
+        if (desktopShortcut) CreateShortcut(DesktopShortcut, exe, dir);
+        else DeleteShortcutIfOurs(DesktopShortcut, dir);
+
+        Report(progress, 96, "Adding PDF Tool to Settings > Apps…");
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
+        {
+            string uninstaller = Path.Combine(dir, UninstallerName);
+            key.SetValue("DisplayName", AppName);
+            key.SetValue("DisplayVersion", BuildInfo.Version);
+            key.SetValue("Publisher", AppName);
+            key.SetValue("DisplayIcon", exe + ",0");
+            key.SetValue("InstallLocation", dir);
+            key.SetValue("UninstallString", "\"" + uninstaller + "\"");
+            key.SetValue("QuietUninstallString", "\"" + uninstaller + "\" /quiet");
+            key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+            key.SetValue("EstimatedSize", (int)(bytes / 1024), RegistryValueKind.DWord);
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        }
+        Report(progress, 100, "Done");
+    }
+
+    public static void Launch(string dir)
+    {
+        var start = new ProcessStartInfo(Path.Combine(Normalize(dir), ExeName));
+        start.WorkingDirectory = Normalize(dir);
+        start.UseShellExecute = true;
+        Process.Start(start);
+    }
+
+    static void Report(Action<int, string> progress, int percent, string message)
+    {
+        if (progress != null) progress(percent, message);
+    }
+
+    // ---- Uninstall ----
+
+    static int Uninstall(bool quiet)
+    {
+        string dir = Normalize(AppDomain.CurrentDomain.BaseDirectory);
+        if (!File.Exists(Path.Combine(dir, ManifestName)))
+        {
+            if (!quiet) MessageBox.Show("PDF Tool isn't installed in this folder.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 1;
+        }
+        if (!quiet)
+        {
+            string question = "Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.";
+            if (IsRunning(dir)) question += " PDF Tool is open and will be closed; unsaved changes in it will be lost.";
+            if (MessageBox.Show(question, "Uninstall " + AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
+        }
+
+        StopRunning(dir);
+        DeleteShortcutIfOurs(StartMenuShortcut, dir);
+        DeleteShortcutIfOurs(DesktopShortcut, dir);
+        if (InstalledDir() != null && string.Equals(Normalize(InstalledDir()), dir, StringComparison.OrdinalIgnoreCase))
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+        RemoveInstalledFiles(dir);
+
+        // This program can't delete itself while running, so a short-lived helper
+        // removes it afterwards, then the folder (rmdir only removes it if empty).
+        string self = Assembly.GetExecutingAssembly().Location;
+        var cleanup = new ProcessStartInfo(
+            Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            string.Format("/d /c ping 127.0.0.1 -n 3 >nul & del /f /q \"{0}\" & rmdir \"{1}\"", self, dir));
+        cleanup.CreateNoWindow = true;
+        cleanup.UseShellExecute = false;
+        cleanup.WorkingDirectory = Path.GetTempPath();
+        Process.Start(cleanup);
+
+        if (!quiet) MessageBox.Show("PDF Tool has been removed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return 0;
+    }
+
+    /// Delete the files listed in the install manifest, then any folders left empty.
+    static void RemoveInstalledFiles(string dir)
+    {
+        string manifest = Path.Combine(dir, ManifestName);
+        if (!File.Exists(manifest)) return;
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string line in File.ReadAllLines(manifest))
+        {
+            if (line.Trim().Length == 0) continue;
+            string path = Path.GetFullPath(Path.Combine(dir, line.Trim()));
+            if (!IsInside(path, dir)) continue;
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { } // e.g. the running uninstaller
+            for (string parent = Path.GetDirectoryName(path); parent.Length > dir.Length; parent = Path.GetDirectoryName(parent))
+                folders.Add(parent);
+        }
+        var deepestFirst = new List<string>(folders);
+        deepestFirst.Sort((a, b) => b.Length.CompareTo(a.Length));
+        foreach (string folder in deepestFirst)
+        {
+            try
+            {
+                if (Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length == 0) Directory.Delete(folder);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    // ---- Helpers ----
+
+    public static string InstalledDir()
+    {
+        return RegistryValue("InstallLocation");
+    }
+
+    public static string InstalledVersion()
+    {
+        return RegistryValue("DisplayVersion");
+    }
+
+    static string RegistryValue(string name)
+    {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+        {
+            string value = key == null ? null : key.GetValue(name) as string;
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+    }
+
+    public static string Normalize(string dir)
+    {
+        return Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar);
+    }
+
+    static bool IsInside(string path, string dir)
+    {
+        return path.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsRunning(string dir)
+    {
+        return ForEachRunningCopy(Normalize(dir), null);
+    }
+
+    static void StopRunning(string dir)
+    {
+        ForEachRunningCopy(dir, p =>
+        {
+            p.Kill();
+            p.WaitForExit(5000);
+        });
+    }
+
+    static bool ForEachRunningCopy(string dir, Action<Process> action)
+    {
+        bool found = false;
+        string exe = Path.Combine(dir, ExeName);
+        foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)))
+        {
+            try
+            {
+                if (!string.Equals(p.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase)) continue;
+                found = true;
+                if (action != null) action(p);
+            }
+            catch (Exception) { } // belongs to someone else, or already gone
+            finally { p.Dispose(); }
+        }
+        return found;
+    }
+
+    static bool HasResource(string name)
+    {
+        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) return s != null;
+    }
+
+    static Stream OpenResource(string name)
+    {
+        Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+        if (s == null) throw new InvalidDataException("Setup data is missing (" + name + "). The download may be damaged.");
+        return s;
+    }
+
+    public static Image Logo(int size)
+    {
+        using (Stream s = OpenResource(LogoResource))
+        using (var source = Image.FromStream(s))
+        {
+            var bitmap = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(bitmap))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(source, 0, 0, size, size);
+            }
+            return bitmap;
+        }
+    }
+
+    // ---- Shortcuts (Windows shell link COM objects) ----
+
+    static void CreateShortcut(string linkPath, string target, string workingDir)
+    {
+        var link = (IShellLinkW)new ShellLink();
+        try
+        {
+            link.SetPath(target);
+            link.SetWorkingDirectory(workingDir);
+            link.SetDescription("Merge, split, reorder and rotate PDF pages");
+            link.SetIconLocation(target, 0);
+            Directory.CreateDirectory(Path.GetDirectoryName(linkPath));
+            ((IPersistFile)link).Save(linkPath, true);
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(link);
+        }
+    }
+
+    static void DeleteShortcutIfOurs(string linkPath, string dir)
+    {
+        if (!File.Exists(linkPath)) return;
+        var link = (IShellLinkW)new ShellLink();
+        string target;
+        try
+        {
+            ((IPersistFile)link).Load(linkPath, 0);
+            var buffer = new StringBuilder(1024);
+            link.GetPath(buffer, buffer.Capacity, IntPtr.Zero, 0);
+            target = buffer.ToString();
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(link);
+        }
+        if (IsInside(target, dir)) File.Delete(linkPath);
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink { }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int maxPath, IntPtr findData, int flags);
+        void GetIDList(out IntPtr idList);
+        void SetIDList(IntPtr idList);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int maxName);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int maxPath);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int maxPath);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short hotkey);
+        void SetHotkey(short hotkey);
+        void GetShowCmd(out int showCmd);
+        void SetShowCmd(int showCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder iconPath, int maxIconPath, out int iconIndex);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string iconPath, int iconIndex);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string relativePath, int reserved);
+        void Resolve(IntPtr hwnd, int flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+}
+
+/// The setup window: choose a folder, install, and optionally open PDF Tool.
+sealed class SetupForm : Form
+{
+    readonly TextBox folder = new TextBox();
+    readonly Button browse = new Button();
+    readonly CheckBox desktop = new CheckBox();
+    readonly CheckBox launch = new CheckBox();
+    readonly ProgressBar progress = new ProgressBar();
+    readonly Label status = new Label();
+    readonly Button install = new Button();
+    readonly Button cancel = new Button();
+    readonly PictureBox logo = new PictureBox();
+    bool busy;
+    bool finished;
+    string installedTo;
+
+    public bool Succeeded { get; private set; }
+
+    public SetupForm(string dir)
+    {
+        string previous = Setup.InstalledVersion();
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Font = new Font("Segoe UI", 9F);
+        Text = Setup.AppName + " Setup";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = SystemColors.Window;
+        ClientSize = new Size(540, 372);
+
+        logo.SetBounds(26, 20, 52, 52);
+        logo.SizeMode = PictureBoxSizeMode.Zoom;
+        var title = new Label { Text = Setup.AppName, Font = new Font("Segoe UI Semibold", 15F), AutoSize = true, Location = new Point(92, 18) };
+        var subtitle = new Label
+        {
+            Text = previous == null ? "Version " + BuildInfo.Version
+                : previous == BuildInfo.Version ? string.Format("Version {0} is already installed and will be reinstalled", previous)
+                : string.Format("Update from version {0} to {1}", previous, BuildInfo.Version),
+            ForeColor = SystemColors.GrayText,
+            AutoSize = true,
+            Location = new Point(94, 50),
+        };
+        var rule = new Label { BackColor = SystemColors.ControlLight, Bounds = new Rectangle(0, 92, 540, 1) };
+
+        var intro = new Label
+        {
+            Text = "Merge, split, reorder and rotate PDF pages. PDF Tool is installed for your Windows account only, needs no administrator rights, and never uploads your files.",
+            Bounds = new Rectangle(26, 110, 490, 40),
+        };
+        var folderLabel = new Label { Text = "Install to", AutoSize = true, Location = new Point(26, 162) };
+        folder.Text = dir;
+        folder.Bounds = new Rectangle(28, 184, 390, 25);
+        browse.Text = "Browse…";
+        browse.Bounds = new Rectangle(426, 182, 90, 28);
+        browse.Click += OnBrowse;
+        desktop.Text = "Create a desktop shortcut";
+        desktop.Checked = true;
+        desktop.AutoSize = true;
+        desktop.Location = new Point(28, 222);
+        launch.Text = "Open PDF Tool when setup finishes";
+        launch.Checked = true;
+        launch.AutoSize = true;
+        launch.Location = new Point(28, 248);
+        progress.Bounds = new Rectangle(28, 282, 488, 8);
+        progress.Visible = false;
+        status.Bounds = new Rectangle(26, 296, 490, 20);
+        status.ForeColor = SystemColors.GrayText;
+
+        var footer = new Panel { BackColor = SystemColors.Control, Bounds = new Rectangle(0, 324, 540, 48) };
+        install.Text = previous == null ? "Install" : previous == BuildInfo.Version ? "Reinstall" : "Update";
+        install.Bounds = new Rectangle(330, 10, 94, 28);
+        install.Click += OnInstall;
+        cancel.Text = "Cancel";
+        cancel.Bounds = new Rectangle(432, 10, 94, 28);
+        cancel.Click += (s, e) => Close();
+        footer.Controls.AddRange(new Control[] { install, cancel });
+
+        Controls.AddRange(new Control[] { logo, title, subtitle, rule, intro, folderLabel, folder, browse, desktop, launch, progress, status, footer });
+        AcceptButton = install;
+        CancelButton = cancel;
+        ResumeLayout(false);
+        PerformLayout();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        // Draw the logo at the real pixel size after DPI scaling, so it stays sharp.
+        logo.Image = Setup.Logo(logo.Width);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (busy) e.Cancel = true;
+        base.OnFormClosing(e);
+    }
+
+    void OnBrowse(object sender, EventArgs e)
+    {
+        using (var dialog = new FolderBrowserDialog())
+        {
+            dialog.Description = "Choose where to install PDF Tool. A \"PDF Tool\" folder is created inside the folder you pick.";
+            dialog.ShowNewFolderButton = true;
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            string chosen = dialog.SelectedPath;
+            folder.Text = string.Equals(Path.GetFileName(chosen.TrimEnd('\\')), Setup.AppName, StringComparison.OrdinalIgnoreCase)
+                ? chosen
+                : Path.Combine(chosen, Setup.AppName);
+        }
+    }
+
+    void OnInstall(object sender, EventArgs e)
+    {
+        if (finished)
+        {
+            if (launch.Checked) Setup.Launch(installedTo);
+            Close();
+            return;
+        }
+
+        string dir;
+        try
+        {
+            dir = Setup.Normalize(folder.Text.Trim());
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "That folder name isn't valid.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (Setup.IsRunning(dir) &&
+            MessageBox.Show(this, "PDF Tool is open. Setup needs to close it, and unsaved changes in its window will be lost.\n\nClose PDF Tool and continue?",
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            return;
+
+        SetBusy(true);
+        bool makeDesktop = desktop.Checked;
+        var worker = new Thread(() =>
+        {
+            Exception error = null;
+            try
+            {
+                Setup.Install(dir, makeDesktop, (percent, message) => BeginInvoke((Action)(() =>
+                {
+                    progress.Value = percent;
+                    status.Text = message;
+                })));
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+            BeginInvoke((Action)(() => Finish(dir, error)));
+        });
+        worker.IsBackground = true;
+        worker.SetApartmentState(ApartmentState.STA); // the shell link objects want an STA thread
+        worker.Start();
+    }
+
+    void SetBusy(bool on)
+    {
+        busy = on;
+        install.Enabled = cancel.Enabled = browse.Enabled = folder.Enabled = desktop.Enabled = !on;
+        progress.Visible = on;
+        UseWaitCursor = on;
+    }
+
+    void Finish(string dir, Exception error)
+    {
+        SetBusy(false);
+        if (error != null)
+        {
+            status.Text = "";
+            MessageBox.Show(this, "Setup couldn't finish:\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        finished = true;
+        Succeeded = true;
+        installedTo = dir;
+        status.ForeColor = SystemColors.ControlText;
+        status.Text = "PDF Tool is installed. You'll find it in the Start menu.";
+        install.Text = "Finish";
+        cancel.Visible = false;
+        browse.Enabled = folder.Enabled = desktop.Enabled = false;
+        install.Focus();
+    }
+
+    /// Keep the window off screen and invisible (used by automated checks).
+    public void MoveOffscreen()
+    {
+        ShowInTaskbar = false;
+        Opacity = 0;
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(-20000, -20000);
+    }
+
+    /// Render the window to a PNG without showing it on screen (used by build checks).
+    public void SaveScreenshot(string path)
+    {
+        MoveOffscreen();
+        Show();
+        Application.DoEvents();
+        using (var bitmap = new Bitmap(Width, Height))
+        {
+            DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height));
+            bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+        Close();
+    }
+}

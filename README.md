@@ -1,0 +1,138 @@
+# PDF Tool
+
+A desktop tool for editing PDFs. Merge files, reorder, rotate and delete pages,
+turn images into pages, split documents, export pages as images, and sign PDFs
+with your digital certificate or ID card (such as the Spanish DNIe). Everything
+happens on your computer. Files are never uploaded.
+
+## Installing (Windows 10 and 11)
+
+**Installer:** run `PDF-Tool-<version>-Setup.exe` and click **Install**. It
+installs for your Windows account only, so it doesn't need administrator rights.
+Afterwards, open **PDF Tool** from the Start menu (or the desktop shortcut).
+
+**Portable:** unzip `PDF-Tool-<version>-portable.zip` anywhere (for example a
+USB stick) and run `PDF Tool.exe` inside the `PDF Tool` folder. Nothing is installed.
+
+PDF Tool opens in its own window, using your default browser if it's Chrome,
+Edge, Brave or Vivaldi, and Edge otherwise. It closes itself shortly after you
+close that window.
+
+> **"Windows protected your PC"?** The programs aren't code-signed, so Windows
+> SmartScreen may warn you the first time. Click **More info**, then **Run anyway**.
+
+**Uninstalling:** Settings > Apps > Installed apps > PDF Tool > Uninstall.
+Your PDF files are not touched.
+
+**For IT / scripted installs:**
+
+```
+PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
+"%LOCALAPPDATA%\Programs\PDF Tool\Uninstall.exe" /quiet
+```
+
+**macOS / Linux:** unzip the portable ZIP and run `python3 server.py` in the
+`PDF Tool` folder (needs Python 3), then open the address it prints.
+
+## What it does
+
+| Task | How |
+| --- | --- |
+| **Merge PDFs** | Add several PDFs (button, Ctrl+O, or drag them onto the window) and click **Save PDF**. |
+| **Reorder pages** | Drag pages. Select several first (Ctrl/Shift+click) to move them together. You can also use the toolbar arrows, Alt+←/→, or **Move to page number** (M). |
+| **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
+| **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
+| **Images as pages** | Add JPG, PNG, WEBP, GIF or BMP files; each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
+| **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or (Chrome/Edge) separate files in a folder you pick. |
+| **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
+| **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
+| **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
+| **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature can also show as a stamp in a corner of the first or last page. |
+| **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
+| **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
+
+Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes the thumbnails.
+
+## Good to know
+
+- **Protected PDFs**: encrypted files (including password-protected ones; you'll
+  be asked for the password) can't be copied page-for-page, so the tool offers
+  to add their pages as high-resolution images. They look the same, but the
+  text isn't selectable.
+- Bookmarks (the outline) and fillable form fields from source PDFs aren't
+  carried into the saved file. Form fields still show their contents but may
+  stop being fillable.
+- In Chrome, Edge and Brave, saving asks where to put the file. Other browsers
+  save to your Downloads folder.
+
+### Digital signatures
+
+- Signing needs the Windows version (`PDF Tool.exe`). The PDF never leaves the
+  app: only a fingerprint (SHA-256 hash) of it goes to PDF Tool's own helper on
+  this computer, which signs it with your certificate through Windows.
+- **DNIe and other ID cards:** you need a card reader and the card's Windows
+  driver (for the DNIe, from the official DNIe website; Windows Update often
+  installs it). Insert the card, wait a few seconds and click **Refresh**. The
+  DNIe has two certificates: use the one marked **For signing** (FIRMA), not
+  the one for logging in. Windows asks for the PIN in its own window.
+- Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
+  which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
+  check. They have no trusted timestamp, since that needs an online service.
+- Sign last: any change to a signed PDF breaks its signature. PDF Tool saves a
+  new document, so PDFs that were already signed lose their signatures when you
+  save them here (it warns you when you open one). To add your signature to a
+  PDF someone else signed, use a tool that signs as an incremental update, such
+  as AutoFirma or Adobe Acrobat Reader.
+
+## For developers
+
+**Run from source:** double-click `Start PDF Tool.bat`, or run `python server.py`
+(options: `--port 9000`, `--no-browser`). It serves the `app` folder on
+<http://127.0.0.1:8737/> until you press Ctrl+C.
+
+**Build the installer and portable ZIP:** double-click `build.cmd`, or run
+`powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs
+nothing beyond Windows itself (PowerShell and the built-in .NET Framework C#
+compiler) and writes:
+
+```
+dist\PDF-Tool-<version>-Setup.exe
+dist\PDF-Tool-<version>-portable.zip
+dist\SHA256SUMS.txt
+```
+
+The version comes from `packaging\VERSION`. Bump it before sharing a new
+release, so installed copies show **Update** instead of **Reinstall**.
+
+```
+Start PDF Tool.bat     runs server.py (development)
+server.py              localhost web server, Python standard library only
+                       (on Windows it signs through PowerShell and signing.cs)
+build.cmd / build.ps1  builds dist\ (see above)
+app/                   the web app itself
+  index.html           page structure, dialogs and icons
+  css/styles.css       styling (light and dark themes)
+  js/main.js           wiring: buttons, keyboard, drag-and-drop of files
+  js/store.js          app state and undo/redo
+  js/actions.js        page-list edits (move, rotate, duplicate…)
+  js/grid.js           the page grid, selection and drag-to-reorder
+  js/sources.js        opening PDFs and images
+  js/render.js         drawing pages and thumbnails
+  js/export.js         building PDFs, page numbers, split plans, images
+  js/sign.js           digital signatures: signature field, stamp, byte range
+  js/dialogs.js        Save / Split / Images / Preview dialogs
+  js/lifeline.js       tells the desktop launcher which windows are open
+  vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1
+                       (licences in vendor/licenses)
+packaging/
+  launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window,
+                       exits when the last window closes
+  signing.cs           lists Windows certificates (incl. DNIe) and creates the
+                       CMS signatures; built into PDF Tool.exe, and loaded by
+                       server.py through PowerShell when run from source
+  installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
+  app.manifest         runs without admin rights; DPI aware
+  pdftool.ico, logo.png
+  VERSION
+```

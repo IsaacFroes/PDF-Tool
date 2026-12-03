@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Tool</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/styles.css">
+  <script defer src="vendor/jszip.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- Icon sprite (stroke icons on a 24px grid) -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M14 2H6.5A2.5 2.5 0 0 0 4 4.5v15A2.5 2.5 0 0 0 6.5 22h11a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+    <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15h6"/><path d="M12 18v-6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+    <symbol id="i-file-up" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+    <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-rotate-cw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-chevrons-left" viewBox="0 0 24 24"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-chevrons-right" viewBox="0 0 24 24"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></symbol>
+    <symbol id="i-move-to" viewBox="0 0 24 24"><path d="M17 12H3"/><path d="m11 18 6-6-6-6"/><path d="M21 5v14"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+    <symbol id="i-reverse" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-check-square" viewBox="0 0 24 24"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/></symbol>
+    <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6M8 11h6"/></symbol>
+    <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  </svg>
+
+  <div class="app">
+    <header class="topbar">
+      <button class="icon-btn sidebar-toggle" id="btn-sidebar" title="Show files panel" aria-label="Show files panel"><svg class="icon"><use href="#i-panel"/></svg></button>
+      <div class="brand"><svg class="icon"><use href="#i-logo"/></svg><span>PDF Tool</span></div>
+      <div class="topbar-actions">
+        <button class="btn" id="btn-add" title="Add PDFs or images (Ctrl+O)"><svg class="icon"><use href="#i-file-plus"/></svg><span class="label">Add files</span></button>
+        <button class="btn" id="btn-blank" title="Add a blank page at the end"><svg class="icon"><use href="#i-file"/></svg><span class="label">Blank page</span></button>
+        <span class="divider"></span>
+        <button class="icon-btn" id="btn-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
+        <button class="icon-btn" id="btn-redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg></button>
+        <span class="divider"></span>
+        <button class="btn" id="btn-split" title="Split into several PDF files"><svg class="icon"><use href="#i-scissors"/></svg><span class="label">Split</span></button>
+        <button class="btn" id="btn-images" title="Export pages as PNG or JPG images"><svg class="icon"><use href="#i-image"/></svg><span class="label">To images</span></button>
+        <button class="icon-btn" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"><svg class="icon"><use href="#i-keyboard"/></svg></button>
+        <button class="btn" id="btn-sign" title="Sign with a digital certificate or your ID card (DNIe)"><svg class="icon"><use href="#i-pen"/></svg><span class="label">Sign</span></button>
+        <button class="btn primary" id="btn-save" title="Save as one PDF (Ctrl+S)"><svg class="icon"><use href="#i-download"/></svg><span class="label">Save PDF</span></button>
+      </div>
+    </header>
+
+    <div class="toolbar">
+      <div class="selection-info">
+        <button class="btn ghost sm" id="btn-select-all"><svg class="icon"><use href="#i-check-square"/></svg>Select all</button>
+        <span id="sel-count" class="sel-count">No pages selected</span>
+        <button class="btn ghost sm" id="btn-select-none" hidden>Clear</button>
+      </div>
+      <div class="selection-actions" id="sel-actions">
+        <button class="icon-btn" data-cmd="rotate-left" title="Rotate left (Shift+R)" aria-label="Rotate left"><svg class="icon"><use href="#i-rotate-ccw"/></svg></button>
+        <button class="icon-btn" data-cmd="rotate-right" title="Rotate right (R)" aria-label="Rotate right"><svg class="icon"><use href="#i-rotate-cw"/></svg></button>
+        <span class="divider"></span>
+        <button class="icon-btn" data-cmd="move-first" title="Move to start (Alt+Home)" aria-label="Move to start"><svg class="icon"><use href="#i-chevrons-left"/></svg></button>
+        <button class="icon-btn" data-cmd="move-left" title="Move left (Alt+←)" aria-label="Move left"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+        <button class="icon-btn" data-cmd="move-right" title="Move right (Alt+→)" aria-label="Move right"><svg class="icon"><use href="#i-chevron-right"/></svg></button>
+        <button class="icon-btn" data-cmd="move-last" title="Move to end (Alt+End)" aria-label="Move to end"><svg class="icon"><use href="#i-chevrons-right"/></svg></button>
+        <button class="icon-btn" data-cmd="move-to" title="Move to page number… (M)" aria-label="Move to page number"><svg class="icon"><use href="#i-move-to"/></svg></button>
+        <span class="divider"></span>
+        <button class="icon-btn" data-cmd="duplicate" title="Duplicate (Ctrl+D)" aria-label="Duplicate"><svg class="icon"><use href="#i-copy"/></svg></button>
+        <button class="icon-btn" data-cmd="reverse" title="Reverse order of the selected pages" aria-label="Reverse order"><svg class="icon"><use href="#i-reverse"/></svg></button>
+        <button class="icon-btn" data-cmd="extract" title="Save selected pages as a new PDF (E)" aria-label="Extract selected pages"><svg class="icon"><use href="#i-file-up"/></svg></button>
+        <button class="icon-btn danger" data-cmd="delete" title="Delete (Del)" aria-label="Delete"><svg class="icon"><use href="#i-trash"/></svg></button>
+      </div>
+      <label class="zoom" title="Thumbnail size">
+        <svg class="icon"><use href="#i-zoom-out"/></svg>
+        <input type="range" id="zoom" min="110" max="320" step="10" value="170" aria-label="Thumbnail size">
+        <svg class="icon"><use href="#i-zoom-in"/></svg>
+      </label>
+    </div>
+
+    <div class="body">
+      <aside class="sidebar" id="sidebar">
+        <section>
+          <div class="section-head">
+            <h2>Files</h2>
+            <button class="btn ghost sm" id="btn-clear" hidden>Clear all</button>
+          </div>
+          <ul class="file-list" id="file-list"></ul>
+          <p class="hint" id="file-empty">No files added yet.</p>
+        </section>
+        <section>
+          <h2>Image pages</h2>
+          <p class="hint">How images you add are placed on their page.</p>
+          <label class="field"><span>Page size</span>
+            <select id="img-size">
+              <option value="a4">A4</option>
+              <option value="letter">US Letter</option>
+              <option value="legal">US Legal</option>
+              <option value="a5">A5</option>
+              <option value="fit">Same as image</option>
+            </select>
+          </label>
+          <label class="field"><span>Orientation</span>
+            <select id="img-orient">
+              <option value="auto">Match image</option>
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+          </label>
+          <label class="field"><span>Margin</span>
+            <select id="img-margin">
+              <option value="none">None</option>
+              <option value="small">Small</option>
+              <option value="medium">Medium</option>
+              <option value="large">Large</option>
+            </select>
+          </label>
+          <button class="btn sm block" id="btn-apply-layout" disabled title="Select image pages first">Apply to selected images</button>
+        </section>
+        <p class="privacy"><svg class="icon"><use href="#i-shield"/></svg>Files are processed on this computer and never uploaded.</p>
+      </aside>
+      <div class="scrim" id="scrim"></div>
+
+      <main class="workspace" id="workspace">
+        <div class="empty" id="empty">
+          <button class="dropzone" id="dropzone" type="button">
+            <span class="dropzone-icon"><svg class="icon"><use href="#i-upload"/></svg></span>
+            <strong>Drop PDFs or images here</strong>
+            <span>or click to choose files</span>
+          </button>
+          <ul class="features">
+            <li>Merge PDFs</li><li>Drag to reorder</li><li>Rotate pages</li><li>Split into files</li><li>Images to PDF pages</li><li>Pages to images</li><li>Sign with a certificate or DNIe</li>
+          </ul>
+        </div>
+        <div class="grid" id="grid" role="listbox" aria-multiselectable="true" aria-label="Pages"></div>
+      </main>
+    </div>
+
+    <footer class="statusbar">
+      <span id="status-text">No pages</span>
+      <span class="status-tip">Drag pages to reorder · Ctrl/Shift+click to select several · Right-click for more options</span>
+    </footer>
+  </div>
+
+  <input type="file" id="file-input" multiple accept=".pdf,application/pdf,image/*" hidden>
+  <div class="menu" id="ctx-menu" role="menu" hidden></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="busy" id="busy" hidden>
+    <div class="busy-card">
+      <div class="spinner"></div>
+      <div class="busy-msg" id="busy-msg">Working…</div>
+      <div class="progress"><div class="progress-bar" id="busy-bar"></div></div>
+    </div>
+  </div>
+
+  <!-- Save -->
+  <dialog class="dialog" id="dlg-save">
+    <form method="dialog">
+      <header><h2>Save PDF</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body">
+        <label class="field"><span>File name</span><input id="save-name" required spellcheck="false"></label>
+        <fieldset class="field">
+          <legend>Pages</legend>
+          <label class="radio"><input type="radio" name="save-scope" value="all" checked> All pages <span class="muted" id="save-count-all"></span></label>
+          <label class="radio"><input type="radio" name="save-scope" value="selected" id="save-scope-selected"> Selected pages only <span class="muted" id="save-count-sel"></span></label>
+        </fieldset>
+        <details class="group">
+          <summary>Page numbers</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="pn-on"> Add page numbers</label>
+            <div class="row">
+              <label class="field"><span>Format</span>
+                <select id="pn-format">
+                  <option value="n">1</option>
+                  <option value="page-n">Page 1</option>
+                  <option value="n-of-total">1 / 10</option>
+                  <option value="page-n-of-total">Page 1 of 10</option>
+                </select>
+              </label>
+              <label class="field"><span>Position</span>
+                <select id="pn-pos">
+                  <option value="bottom-center">Bottom center</option>
+                  <option value="bottom-right">Bottom right</option>
+                  <option value="bottom-left">Bottom left</option>
+                  <option value="top-center">Top center</option>
+                  <option value="top-right">Top right</option>
+                  <option value="top-left">Top left</option>
+                </select>
+              </label>
+            </div>
+            <div class="row">
+              <label class="field"><span>Start at</span><input type="number" id="pn-start" value="1" min="0" max="99999"></label>
+              <label class="field"><span>Text size</span><input type="number" id="pn-size" value="10" min="6" max="48"></label>
+            </div>
+          </div>
+        </details>
+        <details class="group">
+          <summary>Document properties</summary>
+          <div class="group-body">
+            <label class="field"><span>Title</span><input id="meta-title" placeholder="Optional"></label>
+            <label class="field"><span>Author</span><input id="meta-author" placeholder="Optional"></label>
+          </div>
+        </details>
+        <details class="group" id="sign-group">
+          <summary>Digital signature</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="sign-on"> Sign with a certificate or ID card (DNIe)</label>
+            <div class="sign-options" id="sign-options" hidden>
+              <div class="sign-head">
+                <span class="field-label">Certificate</span>
+                <button class="btn ghost sm" type="button" id="sign-refresh" title="Look for certificates again, for example after inserting a card"><svg class="icon"><use href="#i-refresh"/></svg>Refresh</button>
+              </div>
+              <div class="cert-list" id="cert-list"></div>
+              <div class="row" id="cert-file" hidden>
+                <label class="field"><span>Certificate file</span><input type="file" id="pfx-file" accept=".pfx,.p12,application/x-pkcs12"></label>
+                <label class="field"><span>Password</span><input type="password" id="pfx-password" autocomplete="off"></label>
+              </div>
+              <p class="hint">Using a DNIe or another ID card? Put it in the reader and click Refresh. Windows asks for the PIN when you sign.</p>
+              <div class="row">
+                <label class="field"><span>Show signature</span>
+                  <select id="sign-visible">
+                    <option value="last">On the last page</option>
+                    <option value="first">On the first page</option>
+                    <option value="custom">Where I choose…</option>
+                    <option value="none">Don't show it</option>
+                  </select>
+                </label>
+                <div class="field place-field" id="place-field" hidden>
+                  <span>Place</span>
+                  <button class="btn" type="button" id="place-open"><svg class="icon"><use href="#i-move-to"/></svg><span id="place-summary">Choose…</span></button>
+                </div>
+                <label class="field" id="sign-pos-field"><span>Position</span>
+                  <select id="sign-pos">
+                    <option value="bottom-right">Bottom right</option>
+                    <option value="bottom-left">Bottom left</option>
+                    <option value="top-right">Top right</option>
+                    <option value="top-left">Top left</option>
+                  </select>
+                </label>
+              </div>
+              <div class="row">
+                <label class="field"><span>Reason</span><input id="sign-reason" placeholder="Optional"></label>
+                <label class="field"><span>Location</span><input id="sign-location" placeholder="Optional"></label>
+              </div>
+              <p class="field-error" id="sign-error" role="alert" hidden></p>
+            </div>
+          </div>
+        </details>
+      </div>
+      <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="save-ok"><svg class="icon"><use href="#i-download"/></svg><span>Save</span></button></footer>
+    </form>
+  </dialog>
+
+  <!-- Split -->
+  <dialog class="dialog" id="dlg-split">
+    <form method="dialog">
+      <header><h2>Split into several PDFs</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body">
+        <p class="hint">Page numbers refer to the current arrangement (<span id="split-total"></span>).</p>
+        <div class="choices">
+          <label class="choice">
+            <input type="radio" name="split-mode" value="every" checked>
+            <div>
+              <strong>Every <input type="number" id="split-n" value="1" min="1" class="inline-num" aria-label="Pages per file"> page(s)</strong>
+              <span>Fixed-size chunks. Use 1 to save every page as its own file.</span>
+            </div>
+          </label>
+          <label class="choice">
+            <input type="radio" name="split-mode" value="ranges">
+            <div>
+              <strong>Custom ranges</strong>
+              <span>One file per range, separated by commas. <code>5-</code> means 5 to the end.</span>
+              <input type="text" id="split-ranges" placeholder="e.g. 1-3, 4, 5-8, 9-" spellcheck="false">
+            </div>
+          </label>
+          <label class="choice" id="split-selected-choice">
+            <input type="radio" name="split-mode" value="selected">
+            <div>
+              <strong>Before each selected page</strong>
+              <span>Every selected page starts a new file. Select the pages in the grid first.</span>
+            </div>
+          </label>
+        </div>
+        <div class="split-preview" id="split-preview"></div>
+        <label class="field"><span>File name prefix</span><input id="split-prefix" required spellcheck="false"></label>
+        <fieldset class="field output-choice">
+          <legend>Save as</legend>
+          <label class="radio"><input type="radio" name="split-out" value="zip" checked> One ZIP file</label>
+          <label class="radio" data-needs-folder><input type="radio" name="split-out" value="folder"> Separate files in a folder…</label>
+        </fieldset>
+      </div>
+      <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="split-ok"><svg class="icon"><use href="#i-scissors"/></svg>Split</button></footer>
+    </form>
+  </dialog>
+
+  <!-- Export images -->
+  <dialog class="dialog" id="dlg-images">
+    <form method="dialog">
+      <header><h2>Save pages as images</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body">
+        <fieldset class="field">
+          <legend>Pages</legend>
+          <label class="radio"><input type="radio" name="img-scope" value="all" checked> All pages <span class="muted" id="img-count-all"></span></label>
+          <label class="radio"><input type="radio" name="img-scope" value="selected" id="img-scope-selected"> Selected pages only <span class="muted" id="img-count-sel"></span></label>
+        </fieldset>
+        <div class="row">
+          <label class="field"><span>Format</span>
+            <select id="img-format">
+              <option value="png">PNG (sharp, larger files)</option>
+              <option value="jpeg">JPG (smaller files)</option>
+            </select>
+          </label>
+          <label class="field"><span>Resolution</span>
+            <select id="img-dpi">
+              <option value="72">72 DPI (screen)</option>
+              <option value="150" selected>150 DPI (standard)</option>
+              <option value="200">200 DPI</option>
+              <option value="300">300 DPI (print)</option>
+            </select>
+          </label>
+        </div>
+        <label class="field" id="img-quality-field"><span>JPG quality <output id="img-quality-out">90</output></span><input type="range" id="img-quality" min="50" max="100" value="90"></label>
+        <label class="field"><span>File name prefix</span><input id="img-prefix" required spellcheck="false"></label>
+        <fieldset class="field output-choice">
+          <legend>Save as</legend>
+          <label class="radio"><input type="radio" name="img-out" value="zip" checked> One ZIP file</label>
+          <label class="radio" data-needs-folder><input type="radio" name="img-out" value="folder"> Separate files in a folder…</label>
+        </fieldset>
+      </div>
+      <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok"><svg class="icon"><use href="#i-image"/></svg>Save images</button></footer>
+    </form>
+  </dialog>
+
+  <!-- Placing the signature -->
+  <dialog class="dialog place" id="dlg-place">
+    <form method="dialog">
+      <header><h2>Place the signature</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body">
+        <div class="place-bar">
+          <p class="hint">Drag the signature to where it should go, or click the page. Drag its corner to change its size.</p>
+          <div class="place-nav">
+            <button class="icon-btn" type="button" id="place-prev" title="Previous page" aria-label="Previous page"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+            <span id="place-page"></span>
+            <button class="icon-btn" type="button" id="place-next" title="Next page" aria-label="Next page"><svg class="icon"><use href="#i-chevron-right"/></svg></button>
+          </div>
+        </div>
+        <div class="place-stage" id="place-stage">
+          <div class="place-sheet" id="place-sheet">
+            <div class="place-box" id="place-box" tabindex="0" role="button" aria-label="Signature. Drag it, or move it with the arrow keys and resize it with + and -.">
+              <svg id="place-svg" aria-hidden="true"></svg>
+              <span class="place-handle" id="place-handle" title="Drag to change the size"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok"><svg class="icon"><use href="#i-check"/></svg>Use this place</button></footer>
+    </form>
+  </dialog>
+
+  <!-- Preview -->
+  <dialog class="preview" id="dlg-preview" aria-label="Page preview">
+    <div class="preview-bar">
+      <div class="preview-title"><strong id="pv-title"></strong><span id="pv-sub"></span></div>
+      <div class="preview-tools">
+        <button class="icon-btn" id="pv-rotl" title="Rotate left (Shift+R)" aria-label="Rotate left"><svg class="icon"><use href="#i-rotate-ccw"/></svg></button>
+        <button class="icon-btn" id="pv-rotr" title="Rotate right (R)" aria-label="Rotate right"><svg class="icon"><use href="#i-rotate-cw"/></svg></button>
+        <button class="icon-btn" id="pv-delete" title="Delete page (Del)" aria-label="Delete page"><svg class="icon"><use href="#i-trash"/></svg></button>
+        <button class="icon-btn" id="pv-close" title="Close (Esc)" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="preview-stage" id="pv-stage" tabindex="-1" autofocus>
+      <button class="pv-nav prev" id="pv-prev" title="Previous page (←)" aria-label="Previous page"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
+      <div class="pv-canvas-wrap" id="pv-wrap"></div>
+      <button class="pv-nav next" id="pv-next" title="Next page (→)" aria-label="Next page"><svg class="icon"><use href="#i-chevron-right"/></svg></button>
+    </div>
+  </dialog>
+
+  <!-- Confirm / prompt -->
+  <dialog class="dialog small" id="dlg-ask">
+    <form method="dialog">
+      <header><h2 id="ask-title"></h2></header>
+      <div class="dialog-body">
+        <p id="ask-msg"></p>
+        <input id="ask-input" hidden spellcheck="false">
+        <p class="field-error" id="ask-error" hidden></p>
+      </div>
+      <footer><button class="btn" type="button" data-close id="ask-cancel">Cancel</button><button class="btn primary" value="ok" id="ask-ok">OK</button></footer>
+    </form>
+  </dialog>
+
+  <!-- Shortcuts -->
+  <dialog class="dialog" id="dlg-help">
+    <form method="dialog">
+      <header><h2>Keyboard shortcuts</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body">
+        <table class="shortcuts">
+          <tr><td><kbd>Click</kbd></td><td>Select a page</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Click</kbd></td><td>Add or remove a page from the selection</td></tr>
+          <tr><td><kbd>Shift</kbd> + <kbd>Click</kbd></td><td>Select a range of pages</td></tr>
+          <tr><td><kbd>Double-click</kbd> / <kbd>Enter</kbd></td><td>Open a large preview</td></tr>
+          <tr><td><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></td><td>Move between pages (hold <kbd>Shift</kbd> to extend the selection)</td></tr>
+          <tr><td><kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd></td><td>Move selected pages left / right</td></tr>
+          <tr><td><kbd>Alt</kbd> + <kbd>Home</kbd> / <kbd>End</kbd></td><td>Move selected pages to the start / end</td></tr>
+          <tr><td><kbd>M</kbd></td><td>Move selected pages to a page number</td></tr>
+          <tr><td><kbd>R</kbd> / <kbd>Shift</kbd> + <kbd>R</kbd></td><td>Rotate right / left</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>D</kbd></td><td>Duplicate selected pages</td></tr>
+          <tr><td><kbd>E</kbd></td><td>Save selected pages as a new PDF</td></tr>
+          <tr><td><kbd>Delete</kbd></td><td>Delete selected pages</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>A</kbd> / <kbd>Esc</kbd></td><td>Select all / clear selection</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></td><td>Undo / redo</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>O</kbd></td><td>Add files</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>S</kbd></td><td>Save PDF</td></tr>
+        </table>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,7 @@
+# Build output (build.cmd recreates these)
+build/
+dist/
+
+# Python
+__pycache__/
+*.pyc

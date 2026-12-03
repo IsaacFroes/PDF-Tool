@@ -1,0 +1,38 @@
+// pdf.js setup, shared by loading and rendering.
+
+import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+
+const OPTIONS = {
+  cMapUrl: new URL('../vendor/pdfjs/cmaps/', import.meta.url).href,
+  cMapPacked: true,
+  standardFontDataUrl: new URL('../vendor/pdfjs/standard_fonts/', import.meta.url).href,
+  isEvalSupported: false,
+};
+
+/**
+ * Open a PDF for rendering. askPassword(reason) is called for protected files and
+ * should resolve to the password, or null to give up (which rejects with AbortError).
+ */
+export async function openPdf(bytes, askPassword) {
+  // pdf.js transfers the buffer to its worker, so give it a copy.
+  const task = pdfjsLib.getDocument({ ...OPTIONS, data: bytes.slice() });
+  let cancelled = false;
+  task.onPassword = async (update, reason) => {
+    const password = await askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD);
+    if (password === null) {
+      cancelled = true;
+      task.destroy();
+    } else {
+      update(password);
+    }
+  };
+  try {
+    return await task.promise;
+  } catch (err) {
+    if (cancelled) throw new DOMException('Cancelled', 'AbortError');
+    if (err?.name === 'InvalidPDFException') throw new Error("This file isn't a valid PDF, or it is damaged.");
+    throw err;
+  }
+}
