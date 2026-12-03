@@ -231,32 +231,29 @@
                 <label class="field"><span>Password</span><input type="password" id="pfx-password" autocomplete="off"></label>
               </div>
               <p class="hint">Using a DNIe or another ID card? Put it in the reader and click Refresh. Windows asks for the PIN when you sign.</p>
-              <div class="row">
-                <label class="field"><span>Show signature</span>
-                  <select id="sign-visible">
-                    <option value="last">On the last page</option>
-                    <option value="first">On the first page</option>
-                    <option value="custom">Where I choose…</option>
-                    <option value="none">Don't show it</option>
-                  </select>
-                </label>
-                <div class="field place-field" id="place-field" hidden>
-                  <span>Place</span>
-                  <button class="btn" type="button" id="place-open"><svg class="icon"><use href="#i-move-to"/></svg><span id="place-summary">Choose…</span></button>
+              <p class="sign-note" id="sign-note" hidden></p>
+              <span class="field-label">Signature stamp</span>
+              <div class="stamp-setup">
+                <button class="stamp-preview" type="button" id="stamp-preview" title="Change where the signature goes and its size"><svg aria-hidden="true"></svg></button>
+                <div class="stamp-place">
+                  <span id="place-summary"></span>
+                  <button class="btn sm" type="button" id="place-open"><svg class="icon"><use href="#i-move-to"/></svg>Change place or size…</button>
                 </div>
-                <label class="field" id="sign-pos-field"><span>Position</span>
-                  <select id="sign-pos">
-                    <option value="bottom-right">Bottom right</option>
-                    <option value="bottom-left">Bottom left</option>
-                    <option value="top-right">Top right</option>
-                    <option value="top-left">Top left</option>
-                  </select>
-                </label>
               </div>
+              <fieldset class="stamp-show">
+                <legend class="field-label">Show on the stamp</legend>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="heading"> “Digitally signed by”</label>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="name"> Name</label>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="id"> DNI / NIE number</label>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="date"> Date</label>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="time"> Time</label>
+                <label class="checkbox"><input type="checkbox" name="stamp-show" value="issuer"> Certificate issuer</label>
+              </fieldset>
               <div class="row">
-                <label class="field"><span>Reason</span><input id="sign-reason" placeholder="Optional"></label>
-                <label class="field"><span>Location</span><input id="sign-location" placeholder="Optional"></label>
+                <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="reason"> Reason</label><input id="sign-reason" placeholder="Optional" aria-label="Reason"></div>
+                <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="location"> Location</label><input id="sign-location" placeholder="Optional, e.g. a city" aria-label="Location"></div>
               </div>
+              <p class="hint">The reason and location are stored in the signature even when the stamp doesn’t show them.</p>
               <p class="field-error" id="sign-error" role="alert" hidden></p>
             </div>
           </div>
@@ -352,7 +349,7 @@
       <header><h2>Place the signature</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
       <div class="dialog-body">
         <div class="place-bar">
-          <p class="hint">Drag the signature to where it should go, or click the page. Drag its corner to change its size.</p>
+          <p class="hint">Drag the signature to where it should go, or click the page. Drag its edges or corners to change its size: the text adjusts to fit.</p>
           <div class="place-nav">
             <button class="icon-btn" type="button" id="place-prev" title="Previous page" aria-label="Previous page"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
             <span id="place-page"></span>
@@ -361,9 +358,11 @@
         </div>
         <div class="place-stage" id="place-stage">
           <div class="place-sheet" id="place-sheet">
-            <div class="place-box" id="place-box" tabindex="0" role="button" aria-label="Signature. Drag it, or move it with the arrow keys and resize it with + and -.">
+            <div class="place-box" id="place-box" tabindex="0" role="button" aria-label="Signature. Drag it, or move it with the arrow keys. Drag its edges or corners, or hold Ctrl with the arrow keys, to change its size.">
               <svg id="place-svg" aria-hidden="true"></svg>
-              <span class="place-handle" id="place-handle" title="Drag to change the size"></span>
+              <span class="place-handle" data-dir="nw"></span><span class="place-handle" data-dir="n"></span><span class="place-handle" data-dir="ne"></span>
+              <span class="place-handle" data-dir="w"></span><span class="place-handle" data-dir="e"></span>
+              <span class="place-handle" data-dir="sw"></span><span class="place-handle" data-dir="s"></span><span class="place-handle" data-dir="se"></span>
             </div>
           </div>
         </div>

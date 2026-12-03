@@ -48,7 +48,7 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature can also show as a stamp in a corner of the first or last page. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer). PDF Tool remembers all of this for next time. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
 
@@ -79,11 +79,17 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
   check. They have no trusted timestamp, since that needs an online service.
-- Sign last: any change to a signed PDF breaks its signature. PDF Tool saves a
-  new document, so PDFs that were already signed lose their signatures when you
-  save them here (it warns you when you open one). To add your signature to a
-  PDF someone else signed, use a tool that signs as an incremental update, such
-  as AutoFirma or Adobe Acrobat Reader.
+- **Several signatures:** open a signed PDF and sign it again, without changing
+  its pages: your signature is added after the existing ones (as an incremental
+  update) and they all stay valid. The Save dialog says when that's the case. A
+  stamp placed where it would cover another one moves beside it, unless you
+  put it there yourself.
+- Any other change (reordering, rotating, deleting or adding pages, page
+  numbers, new properties) makes a new PDF, which can't carry the signatures of
+  the original. PDF Tool warns you before signing, and when you open a signed
+  PDF. Saving a signed PDF without changes keeps it exactly as it is.
+- A PDF certified against any change (a certification signature that allows
+  none) can't take another signature.
 
 ## For developers
 
@@ -120,7 +126,7 @@ app/                   the web app itself
   js/sources.js        opening PDFs and images
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
-  js/sign.js           digital signatures: signature field, stamp, byte range
+  js/sign.js           digital signatures: incremental update, stamp, byte range
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/lifeline.js       tells the desktop launcher which windows are open
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1

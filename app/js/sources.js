@@ -1,7 +1,8 @@
 // Turning dropped or picked files into sources and pages.
 
-import { PDFDocument, PDFDict, PDFName, PDFNumber } from '../vendor/pdf-lib.esm.min.js';
+import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
+import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
 import { canvasToBlob } from './util.js';
@@ -76,11 +77,15 @@ async function loadPdf(file) {
     }
   }
 
-  if (lib && isSigned(lib)) {
-    toast(`“${file.name}” is digitally signed. PDFs you save from it are new documents, so they won’t carry its signature.`, { timeout: 9000 });
+  const signatures = lib ? signatureInfo(lib) : { count: 0, locked: false };
+  if (signatures.count === 1) {
+    toast(`“${file.name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.`, { timeout: 9000 });
+  } else if (signatures.count > 1) {
+    toast(`“${file.name}” has ${signatures.count} digital signatures. To keep them, sign or save it with all its pages unchanged.`, { timeout: 9000 });
   }
 
-  const source = addSource({ kind: 'pdf', name: file.name, pdf, lib, raster: !lib, pageCount: pdf.numPages });
+  // The file itself is kept to sign it or save it as it is, which keeps its signatures.
+  const source = addSource({ kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures });
   const pages = [];
   for (let i = 0; i < pdf.numPages; i++) {
     const page = await pdf.getPage(i + 1);
@@ -88,17 +93,6 @@ async function loadPdf(file) {
     pages.push(makePdfPage(source, i, width, height));
   }
   return pages;
-}
-
-/** Whether the PDF says it contains digital signatures (AcroForm SigFlags bit 1). */
-function isSigned(lib) {
-  try {
-    const form = lib.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
-    const flags = form?.lookupMaybe(PDFName.of('SigFlags'), PDFNumber);
-    return Boolean(flags && flags.asNumber() & 1);
-  } catch {
-    return false;
-  }
 }
 
 // ---- Images ----

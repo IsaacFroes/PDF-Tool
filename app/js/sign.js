@@ -1,13 +1,21 @@
 // Digital signatures (PAdES baseline B, ETSI.CAdES.detached).
 //
-// The PDF is prepared here: a signature field, an optional visible stamp, and a
-// placeholder for the signature. PDF Tool's local helper (PDF Tool.exe, or
-// server.py on Windows; see packaging/signing.cs) receives only the SHA-256
-// digest of the bytes being signed and signs it with a certificate installed in
-// Windows, one on an ID card such as the Spanish DNIe, or a .pfx/.p12 file.
+// A signature is added as an incremental update: the PDF's bytes are kept
+// exactly as they are and the signature field, its stamp and the signature
+// itself are appended after them. Signatures already in the PDF cover only the
+// bytes before the update, so they stay valid and a PDF can be signed by
+// several people one after another.
+//
+// PDF Tool's local helper (PDF Tool.exe, or server.py on Windows; see
+// packaging/signing.cs) receives only the SHA-256 digest of the bytes being
+// signed and signs it with a certificate installed in Windows, one on an ID
+// card such as the Spanish DNIe, or a .pfx/.p12 file.
 
-import { PDFDict, PDFHexString, PDFName, PDFString, StandardFonts } from '../vendor/pdf-lib.esm.min.js';
-import { normAngle } from './util.js';
+import {
+  PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef,
+  PDFString, PDFTrailer, PDFTrailerDict, StandardFontEmbedder, StandardFonts,
+} from '../vendor/pdf-lib.esm.min.js';
+import { clamp, escapeHtml, normAngle } from './util.js';
 
 /** Room reserved in the PDF for the signature (a CMS structure with the certificate chain). */
 const SIGNATURE_BYTES = 16384;
@@ -29,6 +37,7 @@ const MESSAGES = {
   blocked: "The card's PIN is blocked. A DNIe can be unblocked at a DNIe update point (PAD) at a police station that issues them.",
   card: "The card couldn't be read. Check that the reader is connected and the card is inserted, then try again.",
   key: "This certificate's private key isn't available. If it's on a card, insert the card and try again.",
+  damaged: "This PDF's internal structure is damaged, so a signature can't be added to it as it is.",
 };
 
 /** Ask PDF Tool's local helper to do something with certificates. */
@@ -57,7 +66,7 @@ async function call(action, fields = {}) {
   return data;
 }
 
-/** The person's certificates that can sign: [{ id, name, issuer, notBefore, notAfter, kind, purpose }]. */
+/** The person's certificates that can sign: [{ id, name, serialNumber, issuer, notBefore, notAfter, kind, purpose }]. */
 export async function listCertificates() {
   const { certificates } = await call('certs');
   return certificates;
@@ -72,81 +81,81 @@ export async function openCertificateFile(file, password) {
 
 export const isCardSigner = (signer) => signer.kind === 'dnie' || signer.kind === 'card';
 
+// ---- Signatures already in a PDF ----
+
 /**
- * Sign a pdf-lib document and return the bytes of the signed PDF. The document
- * must be complete: anything changed after signing would break the signature.
- *   visible: 'none' | 'first' | 'last' | 'custom'  where to show the signature stamp
- *   position: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left'  corner, for first/last
- *   place: { page, x, y, scale } for custom: the page's index, the stamp's top-left
- *          corner as fractions of the displayed page, and its size (1 = normal)
- *   reason, location: optional text stored with the signature
+ * The signatures in a pdf-lib document: how many signature fields are signed,
+ * and whether a certification signature forbids any further change (DocMDP
+ * level 1), which another signature would break.
  */
-export async function signPdf(doc, signer, { visible = 'none', position = 'bottom-right', place = null, reason = '', location = '' } = {}) {
-  const date = new Date();
-  await addSignatureField(doc, signer, { visible, position, place, reason, location, date });
-  // Keep every object out of compressed object streams, so the signature's
-  // placeholder can be found and filled in place.
-  const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+export function signatureInfo(doc) {
+  const info = { count: 0, locked: false };
+  try {
+    const form = doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
+    const visit = (fields, depth) => {
+      if (!(fields instanceof PDFArray) || depth > 16) return;
+      for (let i = 0; i < fields.size(); i++) {
+        const field = fields.lookup(i);
+        if (!(field instanceof PDFDict)) continue;
+        if (isSignatureField(field) && field.lookup(PDFName.of('V')) instanceof PDFDict) info.count++;
+        visit(field.lookup(PDFName.of('Kids')), depth + 1);
+      }
+    };
+    visit(form?.lookup(PDFName.of('Fields')), 0);
 
-  const { contentsStart, contentsEnd } = fillByteRange(bytes);
-  const signed = new Uint8Array(bytes.length - (contentsEnd - contentsStart));
-  signed.set(bytes.subarray(0, contentsStart));
-  signed.set(bytes.subarray(contentsEnd), contentsStart);
-  const digest = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', signed)));
-
-  const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
-  const { cms } = await call('sign', request);
-  const hex = toHex(base64ToBytes(cms));
-  if (hex.length > SIGNATURE_BYTES * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
-  for (let i = 0; i < hex.length; i++) bytes[contentsStart + 1 + i] = hex.charCodeAt(i);
-  return bytes;
-}
-
-async function addSignatureField(doc, signer, { visible, position, place, reason, location, date }) {
-  const { context, catalog } = doc;
-  const signature = context.register(
-    context.obj({
-      Type: 'Sig',
-      Filter: 'Adobe.PPKLite',
-      SubFilter: 'ETSI.CAdES.detached',
-      // Becomes "[ 0 /********** /********** /********** ]", rewritten once the offsets are known.
-      ByteRange: [0, '**********', '**********', '**********'],
-      Contents: PDFHexString.of('0'.repeat(SIGNATURE_BYTES * 2)),
-      M: PDFString.fromDate(date),
-      Name: PDFHexString.fromText(signer.name),
-      Reason: reason ? PDFHexString.fromText(reason) : undefined,
-      Location: location ? PDFHexString.fromText(location) : undefined,
-    }),
-  );
-
-  const pages = doc.getPages();
-  removeCopiedSignatureFields(pages);
-  const custom = visible === 'custom' && place;
-  const page = custom ? pages[Math.min(Math.max(0, place.page), pages.length - 1)] : visible === 'last' ? pages[pages.length - 1] : pages[0];
-  const stamp = visible === 'none' ? null : await drawStamp(doc, page, signer, { position, place: custom ? place : null, reason, location, date });
-  const widget = context.register(
-    context.obj({
-      Type: 'Annot',
-      Subtype: 'Widget',
-      FT: 'Sig',
-      T: PDFString.of('Signature1'),
-      V: signature,
-      F: 4 | 128, // print, locked
-      P: page.ref,
-      Rect: stamp ? stamp.rect : [0, 0, 0, 0],
-      AP: stamp ? { N: stamp.appearance } : undefined,
-    }),
-  );
-  page.node.addAnnot(widget);
-  catalog.set(PDFName.of('AcroForm'), context.obj({ Fields: [widget], SigFlags: 3 }));
+    const certification = doc.catalog.lookupMaybe(PDFName.of('Perms'), PDFDict)?.lookupMaybe(PDFName.of('DocMDP'), PDFDict);
+    const references = certification?.lookupMaybe(PDFName.of('Reference'), PDFArray);
+    for (let i = 0; i < (references?.size() ?? 0); i++) {
+      const params = references.lookup(i, PDFDict).lookupMaybe(PDFName.of('TransformParams'), PDFDict);
+      if (params?.lookupMaybe(PDFName.of('P'), PDFNumber)?.asNumber() === 1) info.locked = true;
+    }
+  } catch {
+    /* an unusual form structure: report what was found */
+  }
+  return info;
 }
 
 /**
- * Pages copied from a signed PDF keep its signature fields, whose signatures no
- * longer match anything. Drop them so the new signature is the only one.
+ * Where the stamps of the signature fields on a page of a pdf-lib document are:
+ * [{ x, y, w, h }] in points of the page as displayed, from its top-left corner.
  */
-function removeCopiedSignatureFields(pages) {
-  for (const page of pages) {
+export function signatureStamps(doc, index) {
+  const page = doc.getPages()[index];
+  const annots = page?.node.Annots();
+  if (!annots) return [];
+  const rot = normAngle(page.getRotation().angle);
+  const box = page.getCropBox();
+  const VH = rot % 180 === 0 ? box.height : box.width;
+  // The inverse of drawStamp's toPage: page coordinates to the displayed page.
+  const toView = (X, Y) => {
+    const [u, v] = [X - box.x, Y - box.y];
+    const [x, fromBottom] =
+      rot === 90 ? [v, box.width - u] : rot === 180 ? [box.width - u, box.height - v] : rot === 270 ? [box.height - v, u] : [u, v];
+    return [x, VH - fromBottom];
+  };
+  const stamps = [];
+  for (let i = 0; i < annots.size(); i++) {
+    try {
+      const annot = annots.lookup(i);
+      if (!(annot instanceof PDFDict) || !isSignatureField(annot)) continue;
+      const rect = annot.lookup(PDFName.of('Rect'), PDFArray).asRectangle();
+      const [x1, y1] = toView(rect.x, rect.y);
+      const [x2, y2] = toView(rect.x + rect.width, rect.y + rect.height);
+      const stamp = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+      if (stamp.w > 1 && stamp.h > 1) stamps.push(stamp); // invisible signatures have an empty Rect
+    } catch {
+      /* an annotation without a usable Rect */
+    }
+  }
+  return stamps;
+}
+
+/**
+ * Pages copied from a signed PDF into a new document keep its signature fields,
+ * whose signatures no longer match anything. Drop them before signing the new document.
+ */
+export function removeSignatureFields(doc) {
+  for (const page of doc.getPages()) {
     const annots = page.node.Annots();
     if (!annots) continue;
     for (let i = annots.size() - 1; i >= 0; i--) {
@@ -165,9 +174,206 @@ function isSignatureField(dict) {
   return false;
 }
 
-/** Write the real ByteRange over the placeholder. Returns where the signature's hex string starts and ends. */
-function fillByteRange(bytes) {
-  const at = indexOf(bytes, BYTE_RANGE_PLACEHOLDER);
+// ---- Signing ----
+
+/**
+ * Sign the PDF in bytes and return the signed PDF: bytes followed by an update
+ * holding the signature. Options:
+ *   place: { page, w, h, fx, fy }  where the stamp goes (see fitSpot)
+ *   show: which details the stamp shows (see STAMP_DEFAULTS)
+ *   reason, location: optional text stored with the signature
+ */
+export async function signPdf(bytes, signer, { place, show = STAMP_DEFAULTS, reason = '', location = '' }) {
+  const date = new Date();
+  const previous = lastCrossReference(bytes);
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const { context } = doc;
+  // New objects are numbered after every object of the PDF, including the
+  // object and cross-reference streams pdf-lib doesn't keep.
+  context.largestObjectNumber = Math.max(context.largestObjectNumber, previous.size - 1);
+  const firstNew = context.largestObjectNumber + 1;
+  const changed = new Set(); // refs of existing objects the update rewrites
+
+  const pages = doc.getPages();
+  const page = pages[clamp(place.page, 0, pages.length - 1)];
+  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), place.w, place.h);
+  const stamp = drawStamp(context, page, layout, place);
+  addSignatureField(doc, changed, page, stamp, signer, { reason, location, date });
+
+  const separator = bytes[bytes.length - 1] === 0x0a || bytes[bytes.length - 1] === 0x0d ? '' : '\n';
+  const update = writeUpdate(context, changed, firstNew, previous, bytes.length + separator.length);
+  const out = new Uint8Array(bytes.length + separator.length + update.length);
+  out.set(bytes);
+  out.set(ascii(separator), bytes.length);
+  out.set(update, bytes.length + separator.length);
+
+  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length);
+  const signed = new Uint8Array(out.length - (contentsEnd - contentsStart));
+  signed.set(out.subarray(0, contentsStart));
+  signed.set(out.subarray(contentsEnd), contentsStart);
+  const digest = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', signed)));
+
+  const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
+  const { cms } = await call('sign', request);
+  const hex = toHex(base64ToBytes(cms));
+  if (hex.length > SIGNATURE_BYTES * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
+  for (let i = 0; i < hex.length; i++) out[contentsStart + 1 + i] = hex.charCodeAt(i);
+  return out;
+}
+
+function addSignatureField(doc, changed, page, stamp, signer, { reason, location, date }) {
+  const { context, catalog } = doc;
+  const signature = context.register(
+    context.obj({
+      Type: 'Sig',
+      Filter: 'Adobe.PPKLite',
+      SubFilter: 'ETSI.CAdES.detached',
+      // Becomes "[ 0 /********** /********** /********** ]", rewritten once the offsets are known.
+      ByteRange: [0, '**********', '**********', '**********'],
+      Contents: PDFHexString.of('0'.repeat(SIGNATURE_BYTES * 2)),
+      M: PDFString.fromDate(date),
+      Name: PDFHexString.fromText(signer.name),
+      Reason: reason ? PDFHexString.fromText(reason) : undefined,
+      Location: location ? PDFHexString.fromText(location) : undefined,
+    }),
+  );
+
+  const form = child(context, changed, { obj: catalog, ref: context.trailerInfo.Root }, 'AcroForm', () => context.obj({}));
+  const fields = child(context, changed, form, 'Fields', () => context.obj([]));
+  const widget = context.register(
+    context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      FT: 'Sig',
+      T: PDFString.of(uniqueFieldName(fields.obj)),
+      V: signature,
+      F: 4 | 128, // print, locked
+      P: page.ref,
+      Rect: stamp.rect,
+      AP: { N: stamp.appearance },
+    }),
+  );
+  fields.obj.push(widget);
+  const flags = form.obj.lookup(PDFName.of('SigFlags'));
+  form.obj.set(PDFName.of('SigFlags'), PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | 3));
+  changed.add(form.ref);
+  child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
+}
+
+/**
+ * The dict or array at holder.obj[key], created with make() when missing.
+ * holder.ref is the object holding it in the file; whichever object ends up
+ * changed by editing the result is marked to be rewritten.
+ */
+function child(context, changed, holder, key, make) {
+  const name = PDFName.of(key);
+  const value = holder.obj.get(name);
+  if (value instanceof PDFRef) {
+    changed.add(value);
+    return { obj: context.lookup(value), ref: value };
+  }
+  changed.add(holder.ref);
+  if (value) return { obj: value, ref: holder.ref };
+  const obj = make();
+  holder.obj.set(name, obj);
+  return { obj, ref: holder.ref };
+}
+
+function uniqueFieldName(fields) {
+  const taken = new Set();
+  for (let i = 0; i < fields.size(); i++) {
+    const name = fields.lookup(i)?.lookup?.(PDFName.of('T'));
+    if (name instanceof PDFString || name instanceof PDFHexString) taken.add(name.decodeText());
+  }
+  let n = 1;
+  while (taken.has(`Signature${n}`)) n++;
+  return `Signature${n}`;
+}
+
+// ---- Writing the incremental update ----
+
+/**
+ * Where the PDF's last cross-reference section is, whether it is a stream, and
+ * the number of objects its trailer declares.
+ */
+function lastCrossReference(bytes) {
+  const tailStart = Math.max(0, bytes.length - 4096);
+  const tail = latin1(bytes.subarray(tailStart));
+  const at = tail.lastIndexOf('startxref');
+  const offset = at < 0 ? NaN : Number(/^startxref\s+(\d+)/.exec(tail.slice(at))?.[1]);
+  if (!(offset >= 0 && offset < bytes.length)) throw new SignError('damaged', MESSAGES.damaged);
+
+  const head = latin1(bytes.subarray(offset, Math.min(bytes.length, offset + 64)));
+  const stream = /^\s*\d+\s+\d+\s+obj/.test(head);
+  if (!stream && !/^\s*xref/.test(head)) throw new SignError('damaged', MESSAGES.damaged);
+  // The trailer follows a table; a stream's dictionary starts it.
+  const trailerAt = stream ? offset : indexOf(bytes, 'trailer', offset);
+  const trailer = trailerAt < 0 ? '' : latin1(bytes.subarray(trailerAt, Math.min(bytes.length, trailerAt + 4096)));
+  const size = Number(/\/Size\s+(\d+)/.exec(trailer)?.[1] ?? 0);
+  return { offset, stream, size };
+}
+
+/** The objects the update adds or rewrites, then a cross-reference section of the same kind as the PDF's last one. */
+function writeUpdate(context, changed, firstNew, previous, start) {
+  const all = new Set(changed);
+  for (const [ref] of context.enumerateIndirectObjects()) if (ref.objectNumber >= firstNew) all.add(ref);
+  const refs = [...all].sort((a, b) => a.objectNumber - b.objectNumber);
+
+  const chunks = [];
+  let offset = start;
+  const write = (part) => {
+    const bytes = typeof part === 'string' ? ascii(part) : serialize(part);
+    chunks.push(bytes);
+    offset += bytes.length;
+  };
+  const offsets = [];
+  const writeObject = (ref, obj) => {
+    offsets.push([ref, offset]);
+    write(`${ref.objectNumber} ${ref.generationNumber} obj\n`);
+    write(obj);
+    write('\nendobj\n');
+  };
+  for (const ref of refs) writeObject(ref, context.lookup(ref));
+
+  const { Root, Info, ID } = context.trailerInfo;
+  const trailer = (size) => ({ Size: size, Root, Info, ID, Prev: previous.offset });
+  if (previous.stream) {
+    const ref = context.nextRef();
+    const xref = PDFCrossRefStream.of(context.obj(trailer(ref.objectNumber + 1)), [], true);
+    for (const [r, at] of offsets) xref.addUncompressedEntry(r, at);
+    xref.addUncompressedEntry(ref, offset);
+    const xrefOffset = offset;
+    writeObject(ref, xref);
+    write(`startxref\n${xrefOffset}\n%%EOF\n`);
+  } else {
+    const section = PDFCrossRefSection.createEmpty();
+    for (const [r, at] of offsets) section.addEntry(r, at);
+    const xrefOffset = offset;
+    write(section);
+    write(PDFTrailerDict.of(context.obj(trailer(context.largestObjectNumber + 1))));
+    write('\n');
+    write(PDFTrailer.forLastCrossRefSectionOffset(xrefOffset));
+    write('\n');
+  }
+
+  const out = new Uint8Array(offset - start);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+}
+
+function serialize(obj) {
+  const bytes = new Uint8Array(obj.sizeInBytes());
+  obj.copyBytesInto(bytes, 0);
+  return bytes;
+}
+
+/** Write the real ByteRange over the placeholder, which is after from. Returns where the signature's hex string starts and ends. */
+function fillByteRange(bytes, from) {
+  const at = indexOf(bytes, BYTE_RANGE_PLACEHOLDER, from);
   if (at < 0 || indexOf(bytes, BYTE_RANGE_PLACEHOLDER, at + 1) >= 0) throw new Error('The signature placeholder could not be found.');
   const marker = indexOf(bytes, '/Contents <', at);
   const contentsStart = marker + '/Contents '.length;
@@ -192,9 +398,9 @@ function indexOf(bytes, text, from = 0) {
 // ---- The visible stamp ----
 
 const STAMP_TEXT = {
-  en: { signedBy: 'Digitally signed by', date: 'Date', reason: 'Reason', location: 'Location' },
-  es: { signedBy: 'Firmado digitalmente por', date: 'Fecha', reason: 'Motivo', location: 'Lugar' },
-  pt: { signedBy: 'Assinado digitalmente por', date: 'Data', reason: 'Motivo', location: 'Local' },
+  en: { signedBy: 'Digitally signed by', date: 'Date', time: 'Time', reason: 'Reason', location: 'Location', issuer: 'Issued by' },
+  es: { signedBy: 'Firmado digitalmente por', date: 'Fecha', time: 'Hora', reason: 'Motivo', location: 'Lugar', issuer: 'Emisor' },
+  pt: { signedBy: 'Assinado digitalmente por', date: 'Data', time: 'Hora', reason: 'Motivo', location: 'Local', issuer: 'Emissor' },
 };
 
 /** The stamp is written in the language of the browser, when it's Spanish or Portuguese. */
@@ -206,111 +412,276 @@ function stampText() {
   return STAMP_TEXT.en;
 }
 
-export const STAMP_WIDTH = 210;
-const STAMP_MARGIN = 28;
-const PAD = 7;
-export const STAMP_SCALE = { min: 0.5, max: 3 };
+/** What the stamp can show, and what it shows unless the person chooses otherwise. */
+export const STAMP_DEFAULTS = { heading: true, name: true, id: true, date: true, time: true, reason: true, location: true, issuer: false };
+
+/** Size of a new stamp, and the smallest one, in points. */
+export const STAMP_SIZE = { w: 210, h: 58, minW: 36, minH: 14, margin: 28 };
 
 /**
- * The stamp's size in points and its lines of text, each with its baseline
- * measured from the bottom. Shared by the PDF and the on-screen placement preview.
+ * The holder's ID number from the certificate, labelled the Spanish way when it
+ * is a DNI or NIE: { label, number }, or null. Spanish certificates write it as
+ * "IDCES-12345678Z" (ETSI EN 319 412-1) or as the bare number.
  */
-export function stampLayout({ name, reason, location, date = new Date() }) {
+export function idNumber(signer) {
+  const raw = String(signer?.serialNumber ?? '').trim();
+  if (!raw) return null;
+  const number = (/^(?:IDC|PAS|TIN|PNO|IDN)[A-Z]{2}[-:](.+)$/i.exec(raw)?.[1] ?? raw).trim();
+  const label = /^\d{8}[A-Z]$/i.test(number) ? 'DNI' : /^[XYZ]\d{7}[A-Z]$/i.test(number) ? 'NIE' : 'ID';
+  return { label, number };
+}
+
+/** The holder's name, without the ID number some certificates add to it ("NAME - 12345678Z"). */
+function holderName(signer) {
+  const name = String(signer?.name ?? '').trim();
+  const id = idNumber(signer);
+  if (!id) return name;
+  const escaped = id.number.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return name.replace(new RegExp(`\\s*-\\s*(?:(?:NIF|NIE|DNI)\\s*)?${escaped}$`, 'i'), '') || name;
+}
+
+/** The stamp's lines of text, before they are laid out: [{ text, bold? }]. */
+export function stampItems(signer, { show = STAMP_DEFAULTS, reason = '', location = '', date = new Date() } = {}) {
   const t = stampText();
-  const lines = [
-    { text: t.signedBy, size: 7 },
-    { text: name, size: 9.5, bold: true },
-    { text: `${t.date}: ${formatDate(date)}`, size: 7 },
-    reason && { text: `${t.reason}: ${reason}`, size: 7 },
-    location && { text: `${t.location}: ${location}`, size: 7 },
-  ].filter(Boolean);
-  const h = PAD * 2 + lines.reduce((sum, l) => sum + l.size * 1.3, 0) - lines.at(-1).size * 0.3;
-  let y = h - PAD;
-  for (const line of lines) {
-    y -= line.size;
-    line.baseline = y;
-    y -= line.size * 0.3;
-  }
-  return { w: STAMP_WIDTH, h, x: PAD + 3, lines };
+  const items = [];
+  if (show.heading) items.push({ text: t.signedBy });
+  if (show.name) items.push({ text: holderName(signer), bold: true });
+  const id = show.id && idNumber(signer);
+  if (id) items.push({ text: `${id.label}: ${id.number}` });
+  const when = [show.date && formatDay(date), show.time && formatTime(date)].filter(Boolean).join(' ');
+  if (when) items.push({ text: `${show.date ? t.date : t.time}: ${when}` });
+  if (show.reason && reason) items.push({ text: `${t.reason}: ${reason}` });
+  if (show.location && location) items.push({ text: `${t.location}: ${location}` });
+  if (show.issuer && signer?.issuer) items.push({ text: `${t.issuer}: ${signer.issuer}` });
+  return items.filter((item) => item.text.trim());
 }
 
-/** Where the stamp goes by default: a corner of the displayed page, in fractions like place.x and place.y. */
-export function cornerPlace(position, pageWidth, pageHeight, stampHeight) {
-  const scale = Math.min(1, (pageWidth - 2 * STAMP_MARGIN) / STAMP_WIDTH);
-  const [vertical, horizontal] = position.split('-');
-  const x = horizontal === 'left' ? STAMP_MARGIN : pageWidth - STAMP_MARGIN - STAMP_WIDTH * scale;
-  const y = vertical === 'top' ? STAMP_MARGIN : pageHeight - STAMP_MARGIN - stampHeight * scale;
-  return { x: x / pageWidth, y: y / pageHeight, scale };
+const FONTS = {
+  regular: StandardFontEmbedder.for(StandardFonts.Helvetica),
+  bold: StandardFontEmbedder.for(StandardFonts.HelveticaBold),
+};
+const NAME_SCALE = 1.35; // the name is this much larger than the other lines
+const TEXT_SIZE = { min: 2, max: 18 }; // of the other lines, in points
+const ASCENT = 0.78; // of the font size, above the baseline
+const LINE = 1.2; // from one baseline to the next, for lines of the same size
+
+/**
+ * Lay the stamp's text out in a box of w x h points: as large as fits, wrapping
+ * lines when the box is narrow and tall. Used for the PDF and for the on-screen
+ * preview, so both show the same. Returns { w, h, bar, lines } where each line
+ * is { text, size, bold, x, y, width }, y being its baseline from the top.
+ */
+export function stampLayout(items, w, h) {
+  const bar = clamp(w * 0.014, 1.5, 4);
+  const pad = clamp(Math.min(w, h) * 0.09, 1.5, 7);
+  const left = bar + pad;
+  const room = { w: Math.max(1, w - left - pad), h: Math.max(1, h - 2 * pad) };
+  const prepared = items.map((item) => ({ ...item, text: safeText(item.bold ? FONTS.bold : FONTS.regular, item.text) }));
+
+  const set = (size, wrap) => prepared.flatMap((item) => {
+    const font = item.bold ? FONTS.bold : FONTS.regular;
+    const s = item.bold ? size * NAME_SCALE : size;
+    const texts = wrap ? wrapText(font, item.text, s, room.w) : [item.text];
+    return texts.map((text) => ({ text, size: s, bold: Boolean(item.bold), width: font.widthOfTextAtSize(text, s) }));
+  });
+  const fits = (lines) => blockHeight(lines) <= room.h && lines.every((l) => l.width <= room.w + 0.01);
+  const largest = (wrap) => {
+    if (!fits(set(TEXT_SIZE.min, wrap))) return 0;
+    let [lo, hi] = [TEXT_SIZE.min, TEXT_SIZE.max];
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(set(mid, wrap))) lo = mid;
+      else hi = mid;
+    }
+    return Math.floor(lo * 10) / 10;
+  };
+
+  // One line per detail, unless wrapping lets the text be clearly larger.
+  const single = largest(false);
+  const wrapped = largest(true);
+  let lines;
+  if (single && !(wrapped > single * 1.2)) lines = set(single, false);
+  else if (wrapped) lines = set(wrapped, true);
+  else {
+    // Too much for the box even at the smallest size: shorten the lines; the box cuts off the rest.
+    lines = set(TEXT_SIZE.min, false).map((l) => {
+      const font = l.bold ? FONTS.bold : FONTS.regular;
+      const text = fitText(font, l.text, l.size, room.w);
+      return { ...l, text, width: font.widthOfTextAtSize(text, l.size) };
+    });
+  }
+
+  let y = pad + Math.max(0, (room.h - blockHeight(lines)) / 2);
+  for (const line of lines) {
+    y += ASCENT * line.size;
+    Object.assign(line, { x: left, y });
+    y += (LINE - ASCENT) * line.size;
+  }
+  return { w, h, bar, lines };
+}
+
+function blockHeight(lines) {
+  if (!lines.length) return 0;
+  // From the top of the first line to the bottom of the last one's descenders.
+  return lines.reduce((sum, l) => sum + LINE * l.size, 0) - (LINE - 1) * lines.at(-1).size;
+}
+
+/** Break text into lines no wider than width, between words where possible. */
+function wrapText(font, text, size, width) {
+  const lines = [];
+  let line = '';
+  for (let word of text.split(/\s+/).filter(Boolean)) {
+    const joined = line ? `${line} ${word}` : word;
+    if (font.widthOfTextAtSize(joined, size) <= width) {
+      line = joined;
+      continue;
+    }
+    if (line) lines.push(line);
+    // A word too long for a line of its own is split.
+    while (word.length > 1 && font.widthOfTextAtSize(word, size) > width) {
+      let n = word.length - 1;
+      while (n > 1 && font.widthOfTextAtSize(word.slice(0, n), size) > width) n--;
+      lines.push(word.slice(0, n));
+      word = word.slice(n);
+    }
+    line = word;
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+const COLORS = { bar: '#2f6fed', border: '#8c99ad', text: '#1a1c24' };
+
+/** The stamp as SVG elements for a viewBox of "0 0 w h": what drawStamp puts into the PDF. */
+export function stampSvg({ w, h, bar, lines }) {
+  return (
+    `<rect width="${num(bar)}" height="${num(h)}" fill="${COLORS.bar}"/>` +
+    `<rect x="0.3" y="0.3" width="${num(w - 0.6)}" height="${num(h - 0.6)}" fill="none" stroke="${COLORS.border}" stroke-width="0.6"/>` +
+    lines.map((l) =>
+      `<text x="${num(l.x)}" y="${num(l.y)}" font-size="${num(l.size)}"${l.bold ? ' font-weight="bold"' : ''} fill="${COLORS.text}"` +
+      // Pin each line to its width in the PDF's font, whichever font the browser uses.
+      (l.width > 0 ? ` textLength="${num(l.width)}" lengthAdjust="spacingAndGlyphs"` : '') +
+      `>${escapeHtml(l.text)}</text>`,
+    ).join('')
+  );
+}
+
+/** Where a stamp goes on the displayed page when nothing else was chosen: bottom right. */
+export function defaultSpot(vw, vh) {
+  const m = STAMP_SIZE.margin;
+  const w = Math.min(STAMP_SIZE.w, vw - 2 * m);
+  const h = Math.min(STAMP_SIZE.h, vh - 2 * m);
+  const fraction = (free, size) => (free - size > 0 ? (free - m - size) / (free - size) : 0);
+  return fitSpot({ w, h, fx: fraction(vw, w), fy: fraction(vh, h) }, vw, vh);
 }
 
 /**
- * Build the signature's appearance: a box with who signed and when, at place
- * or in a corner of the page as it is displayed (taking the page's rotation
- * into account).
+ * A stamp's spot, made to fit a displayed page of vw x vh points. The size (w, h)
+ * is in points, so a stamp keeps its size on pages of other sizes; the position
+ * (fx, fy) is the fraction of the free room left of and above it, so a stamp
+ * in a corner stays in that corner.
  */
-async function drawStamp(doc, page, signer, { position, place, reason, location, date }) {
-  const fonts = { F1: await doc.embedFont(StandardFonts.Helvetica), F2: await doc.embedFont(StandardFonts.HelveticaBold) };
-  const layout = stampLayout({ name: signer.name, reason, location, date });
-  const { w, h } = layout;
-  const textWidth = w - layout.x - PAD;
+export function fitSpot({ w, h, fx, fy }, vw, vh) {
+  const ok = (n, fallback) => (Number.isFinite(n) ? n : fallback);
+  return {
+    w: clamp(ok(w, STAMP_SIZE.w), Math.min(STAMP_SIZE.minW, vw), vw),
+    h: clamp(ok(h, STAMP_SIZE.h), Math.min(STAMP_SIZE.minH, vh), vh),
+    fx: clamp(ok(fx, 1), 0, 1),
+    fy: clamp(ok(fy, 1), 0, 1),
+  };
+}
 
+const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Whether a spot on a displayed page of vw x vh points covers any of the stamps (see signatureStamps). */
+export function spotCovers(spot, vw, vh, stamps) {
+  const box = { x: spot.fx * (vw - spot.w), y: spot.fy * (vh - spot.h), w: spot.w, h: spot.h };
+  return stamps.some((s) => overlaps(box, s));
+}
+
+/**
+ * The spot, moved beside the stamps it would cover: to the free place nearest
+ * to it among those right next to a stamp (left of, right of, above or below
+ * it). Returns the spot unchanged when it covers none, or when there is no room.
+ */
+export function spotBeside(spot, vw, vh, stamps) {
+  const { w, h } = spot;
+  const [x0, y0] = [spot.fx * (vw - w), spot.fy * (vh - h)];
+  const free = (x, y) => x > -0.01 && y > -0.01 && x + w < vw + 0.01 && y + h < vh + 0.01 && !stamps.some((s) => overlaps({ x, y, w, h }, s));
+  if (free(x0, y0)) return spot;
+  const gap = 8;
+  const options = (start, size, room, near) => {
+    const values = [start, ...near.flatMap(([from, length]) => [from - gap - size, from + length + gap])];
+    return [...new Set([...values, ...values.map((v) => clamp(v, 0, room - size))])];
+  };
+  const xs = options(x0, w, vw, stamps.map((s) => [s.x, s.w]));
+  const ys = options(y0, h, vh, stamps.map((s) => [s.y, s.h]));
+  let best = null;
+  for (const x of xs) {
+    for (const y of ys) {
+      const distance = Math.hypot(x - x0, y - y0);
+      if ((!best || distance < best.distance) && free(x, y)) best = { x, y, distance };
+    }
+  }
+  if (!best) return spot;
+  return { w, h, fx: vw > w ? clamp(best.x / (vw - w), 0, 1) : 0, fy: vh > h ? clamp(best.y / (vh - h), 0, 1) : 0 };
+}
+
+/**
+ * The stamp's appearance and where it goes on the page, which is the spot on
+ * the page as it is displayed (taking the page's rotation into account).
+ */
+function drawStamp(context, page, layout, place) {
+  const { w, h, bar } = layout;
+  const fonts = {
+    F1: context.register(context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' })),
+    F2: context.register(context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica-Bold', Encoding: 'WinAnsiEncoding' })),
+  };
   const ops = [
     'q',
-    '0.184 0.435 0.929 rg', `0 0 3 ${h} re f`, // accent bar
-    '0.55 0.6 0.68 RG 0.6 w', `0.3 0.3 ${w - 0.6} ${h - 0.6} re S`,
+    '0.184 0.435 0.929 rg', `0 0 ${num(bar)} ${num(h)} re f`,
+    '0.55 0.6 0.68 RG 0.6 w', `0.3 0.3 ${num(w - 0.6)} ${num(h - 0.6)} re S`,
     'BT', '0.1 0.11 0.14 rg',
   ];
   for (const line of layout.lines) {
-    const key = line.bold ? 'F2' : 'F1';
-    const font = fonts[key];
-    const size = line.bold ? fitSize(font, line.text, textWidth, line.size, 7) : line.size;
-    const text = fitText(font, safeText(font, line.text), size, textWidth);
-    ops.push(`/${key} ${size} Tf`, `1 0 0 1 ${layout.x} ${line.baseline.toFixed(2)} Tm`, `${font.encodeText(text)} Tj`);
+    const font = line.bold ? FONTS.bold : FONTS.regular;
+    ops.push(`/${line.bold ? 'F2' : 'F1'} ${num(line.size)} Tf`, `1 0 0 1 ${num(line.x)} ${num(h - line.y)} Tm`, `${font.encodeText(line.text)} Tj`);
   }
   ops.push('ET', 'Q');
 
-  // Where the box goes on the displayed page (measured from its top-left corner),
-  // then the same area in the page's own coordinates.
+  // The spot on the displayed page (y from the bottom), then the same area in the page's own coordinates.
   const rot = normAngle(page.getRotation().angle);
   const box = page.getCropBox();
   const [VW, VH] = rot % 180 === 0 ? [box.width, box.height] : [box.height, box.width];
-  const at = place ?? cornerPlace(position, VW, VH, h);
-  const scale = Math.min(Math.max(at.scale, STAMP_SCALE.min), STAMP_SCALE.max, VW / w, VH / h);
-  const [dw, dh] = [w * scale, h * scale];
-  const vx = Math.min(Math.max(0, at.x * VW), VW - dw);
-  const vy = VH - dh - Math.min(Math.max(0, at.y * VH), VH - dh); // from the bottom
+  const spot = fitSpot(place, VW, VH);
+  const vx = spot.fx * (VW - spot.w);
+  const vy = VH - spot.h - spot.fy * (VH - spot.h);
   const toPage = (x, y) =>
     rot === 90 ? [box.width - y, x] : rot === 180 ? [box.width - x, box.height - y] : rot === 270 ? [y, box.height - x] : [x, y];
   const [x1, y1] = toPage(vx, vy);
-  const [x2, y2] = toPage(vx + dw, vy + dh);
+  const [x2, y2] = toPage(vx + spot.w, vy + spot.h);
   const rect = [box.x + Math.min(x1, x2), box.y + Math.min(y1, y2), box.x + Math.max(x1, x2), box.y + Math.max(y1, y2)];
 
   // Turning the appearance by the page's rotation keeps the text upright on
   // screen; viewers scale it from its BBox to fill rect.
   const rad = (rot * Math.PI) / 180;
   const [cos, sin] = [Math.round(Math.cos(rad)), Math.round(Math.sin(rad))];
-  const appearance = doc.context.register(
-    doc.context.stream(ops.join('\n'), {
+  const appearance = context.register(
+    context.stream(ops.join('\n'), {
       Type: 'XObject',
       Subtype: 'Form',
       BBox: [0, 0, w, h],
       Matrix: [cos, sin, -sin, cos, 0, 0],
-      Resources: { Font: { F1: fonts.F1.ref, F2: fonts.F2.ref } },
+      Resources: { Font: fonts },
     }),
   );
   return { rect, appearance };
 }
 
-/** Largest size from max down to min at which the text fits the width. */
-function fitSize(font, text, width, max, min) {
-  const natural = font.widthOfTextAtSize(safeText(font, text), max);
-  return natural <= width ? max : Math.max(min, Math.floor((max * width) / natural * 10) / 10);
-}
-
 /** Shorten text with an ellipsis until it fits the width. */
 function fitText(font, text, size, width) {
   if (font.widthOfTextAtSize(text, size) <= width) return text;
-  let chars = [...text];
+  const chars = [...text];
   while (chars.length > 1 && font.widthOfTextAtSize(`${chars.join('').trimEnd()}…`, size) > width) chars.pop();
   return `${chars.join('').trimEnd()}…`;
 }
@@ -332,15 +703,26 @@ function safeText(font, text) {
   return out;
 }
 
-/** e.g. "2026-12-03 18:30 +01:00", in the computer's time zone. */
-function formatDate(d) {
-  const pad = (n) => String(Math.abs(n)).padStart(2, '0');
+const pad2 = (n) => String(Math.abs(n)).padStart(2, '0');
+
+/** e.g. "2026-12-03". */
+const formatDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+/** e.g. "18:30 +01:00", in the computer's time zone. */
+function formatTime(d) {
   const offset = -d.getTimezoneOffset();
-  const zone = `${offset >= 0 ? '+' : '-'}${pad(Math.trunc(offset / 60))}:${pad(offset % 60)}`;
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ${zone}`;
+  const zone = `${offset >= 0 ? '+' : '-'}${pad2(Math.trunc(offset / 60))}:${pad2(offset % 60)}`;
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())} ${zone}`;
 }
 
 // ---- Encoding helpers ----
+
+/** A number written briefly for PDF content and SVG. */
+const num = (n) => String(Math.round(n * 1000) / 1000);
+
+const ascii = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+const latin1 = (bytes) => new TextDecoder('latin1').decode(bytes);
 
 function toHex(bytes) {
   let hex = '';

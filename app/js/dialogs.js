@@ -3,12 +3,15 @@
 import { state, selectedPages, indexOfPage } from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
-import { listCertificates, openCertificateFile, signPdf, isCardSigner, stampLayout, cornerPlace, STAMP_SCALE } from './sign.js';
+import {
+  listCertificates, openCertificateFile, signPdf, isCardSigner, removeSignatureFields,
+  signatureStamps, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
+} from './sign.js';
 import { renderPage } from './render.js';
 import { visualSize } from './geometry.js';
 import { toast, withBusy } from './ui.js';
 import {
-  $, clamp, plural, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
+  $, clamp, normAngle, plural, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
   pickSaveLocation, pickFolder, writeToHandle, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
 } from './util.js';
 
@@ -88,7 +91,7 @@ saveForm.addEventListener('submit', async (e) => {
   };
   let signing = null;
   if ($('#sign-on').checked) {
-    signing = await prepareSigning(pages);
+    signing = await prepareSigning(pages, options);
     if (!signing) return; // the problem is shown in the dialog
   }
   let handle;
@@ -106,10 +109,18 @@ saveForm.addEventListener('submit', async (e) => {
 async function savePdf(pages, name, handle, options = {}, signing = null) {
   try {
     const bytes = await withBusy(`Creating ${name}…`, async (progress) => {
-      if (!signing) return buildPdf(pages, { ...options, onProgress: progress });
-      const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
+      // A PDF saved or signed as it is keeps everything in it, its signatures included.
+      const original = unchangedSource(pages, options);
+      const kept = original && (signing || original.signatures.count) ? await readSource(original) : null;
+      if (!signing) return kept ?? buildPdf(pages, { ...options, onProgress: progress });
+      let base = kept;
+      if (!base) {
+        const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
+        removeSignatureFields(doc);
+        base = await doc.save();
+      }
       progress(0.9, isCardSigner(signing.signer) ? 'Signing with your card… If Windows asks for your PIN, enter it in its window.' : 'Signing…');
-      return signPdf(doc, signing.signer, signing.options);
+      return signPdf(base, signing.signer, signing.options);
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
     if (handle) await writeToHandle(handle, blob);
@@ -124,9 +135,32 @@ async function savePdf(pages, name, handle, options = {}, signing = null) {
   }
 }
 
+/**
+ * The PDF file the pages are when they are all of its pages, in order and
+ * unchanged, with no page numbers or properties to add. Otherwise null: saving
+ * makes a new PDF, which can't carry the file's signatures.
+ */
+function unchangedSource(pages, { pageNumbers, title, author } = {}) {
+  if (!pages.length || pageNumbers || title || author) return null;
+  const source = state.sources.get(pages[0].sourceId);
+  if (source?.kind !== 'pdf' || source.raster || !source.file || pages.length !== source.pageCount) return null;
+  const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0);
+  return same ? source : null;
+}
+
+async function readSource(source) {
+  try {
+    const bytes = new Uint8Array(await source.file.arrayBuffer());
+    if (bytes.length === source.file.size) return bytes;
+  } catch {
+    /* the file was changed, moved or deleted since it was opened */
+  }
+  throw new Error(`“${source.name}” changed since PDF Tool opened it. Open it again.`);
+}
+
 // ---- Digital signature (part of the Save dialog) ----
 
-const SIGN_DEFAULTS = { cert: '', visible: 'last', position: 'bottom-right', reason: '', location: '', place: null };
+const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null };
 const signEls = {
   on: $('#sign-on'),
   group: $('#sign-group'),
@@ -135,8 +169,10 @@ const signEls = {
   file: $('#cert-file'),
   pfx: $('#pfx-file'),
   password: $('#pfx-password'),
-  visible: $('#sign-visible'),
-  position: $('#sign-pos'),
+  note: $('#sign-note'),
+  preview: $('#stamp-preview'),
+  summary: $('#place-summary'),
+  show: [...saveForm.querySelectorAll('input[name="stamp-show"]')],
   reason: $('#sign-reason'),
   location: $('#sign-location'),
   error: $('#sign-error'),
@@ -149,10 +185,10 @@ let chosen = null; // the certificate picked in the list, kept while it reloads
 
 function openSignOptions(sign) {
   const p = prefs.get('sign', SIGN_DEFAULTS);
+  const show = { ...STAMP_DEFAULTS, ...p.show };
   signEls.on.checked = sign;
   signEls.group.open = sign;
-  signEls.visible.value = p.visible;
-  signEls.position.value = p.position;
+  for (const box of signEls.show) box.checked = Boolean(show[box.value]);
   signEls.reason.value = p.reason;
   signEls.location.value = p.location;
   signEls.password.value = '';
@@ -167,16 +203,84 @@ function syncSignControls() {
   signEls.options.hidden = !on;
   signEls.ok.querySelector('use').setAttribute('href', on ? '#i-pen' : '#i-download');
   signEls.ok.querySelector('span').textContent = on ? 'Sign and save' : 'Save';
-  const custom = signEls.visible.value === 'custom';
-  signEls.position.disabled = signEls.visible.value === 'none';
-  $('#sign-pos-field').hidden = custom;
-  $('#place-field').hidden = !custom;
-  $('#place-summary').textContent = placeSummary();
   signEls.file.hidden = chosenCertificate() !== 'file';
+  if (on) {
+    updateSignNote();
+    updateStampPreview();
+  }
   if (on && certs.status === 'idle') loadCertificates();
 }
 
 const chosenCertificate = () => signEls.list.querySelector('input[name="sign-cert"]:checked')?.value ?? null;
+
+/** What the stamp shows, as ticked in the dialog. */
+const stampShow = () => Object.fromEntries(signEls.show.map((box) => [box.value, box.checked]));
+
+/** The certificate the stamp will name, or a stand-in until it's known. */
+function previewSigner() {
+  return certs.list.find((c) => c.id === chosenCertificate()) ?? { name: 'Your name', serialNumber: '12345678Z', issuer: 'Your certificate’s issuer' };
+}
+
+const previewItems = () =>
+  stampItems(previewSigner(), { show: stampShow(), reason: signEls.reason.value.trim(), location: signEls.location.value.trim() });
+
+/** The parts of the Save dialog that change the document, besides its pages. */
+const formChanges = () => ({
+  pageNumbers: $('#pn-on').checked,
+  title: $('#meta-title').value.trim(),
+  author: $('#meta-author').value.trim(),
+});
+
+/** Say what happens to signatures already in the PDF. */
+function updateSignNote() {
+  const pages = pagesToSave();
+  const original = unchangedSource(pages, formChanges());
+  let text = '';
+  let warning = false;
+  if (original?.signatures.locked) {
+    text = `“${original.name}” was certified so that it can’t be changed: another signature would make its certification invalid.`;
+    warning = true;
+  } else if (original?.signatures.count) {
+    const n = original.signatures.count;
+    text = `“${original.name}” already has ${plural(n, 'signature')}. Yours is added after ${n === 1 ? 'it, and it stays' : 'them, and they stay'} valid.`;
+  } else {
+    const signed = [...new Set(pages.map((p) => state.sources.get(p.sourceId)))].filter((s) => s?.signatures?.count);
+    if (signed.length) {
+      const which = signed.length === 1 ? `“${signed[0].name}” is signed` : 'Some of these PDFs are signed';
+      text = `${which}, but with these changes you’re making a new PDF, which can’t keep those signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.`;
+      warning = true;
+    }
+  }
+  signEls.note.hidden = !text;
+  signEls.note.textContent = text;
+  signEls.note.classList.toggle('warning', warning);
+}
+
+/** Show the stamp as it will look, at the size it will have. */
+function updateStampPreview() {
+  const pages = pagesToSave();
+  const svg = signEls.preview.querySelector('svg');
+  if (!pages.length) {
+    svg.replaceChildren();
+    signEls.summary.textContent = '';
+    return;
+  }
+  const where = resolvePlacement(pages);
+  const layout = stampLayout(previewItems(), where.w, where.h);
+  const room = [(signEls.preview.clientWidth || 220) - 18, (signEls.preview.clientHeight || 96) - 18];
+  const k = Math.min(room[0] / where.w, room[1] / where.h);
+  svg.setAttribute('viewBox', `0 0 ${where.w} ${where.h}`);
+  svg.setAttribute('width', Math.round(where.w * k));
+  svg.setAttribute('height', Math.round(where.h * k));
+  svg.innerHTML = stampSvg(layout);
+  const how =
+    where.covers ? ', over another signature’s stamp' :
+    where.moved ? ', beside the signatures already there' :
+    where.how === 'saved' ? ', where you signed last time' :
+    where.how === 'default' ? ', bottom right' : '';
+  signEls.summary.textContent = `Page ${where.index + 1} of ${pages.length}${how}`;
+  signEls.summary.classList.toggle('warning', where.covers);
+}
 
 function showSignError(message) {
   signEls.error.hidden = !message;
@@ -278,21 +382,16 @@ function renderCertificates() {
 }
 
 /** Check the signature settings. Resolves to { signer, options }, or null after showing what's wrong. */
-async function prepareSigning(pages) {
+async function prepareSigning(pages, saveOptions) {
   showSignError(null);
   if (certs.status === 'loading') return failSigning('Wait a moment: PDF Tool is still looking for certificates.');
   if (certs.status === 'unsupported') return failSigning(certs.message);
   const choice = chosenCertificate();
   if (!choice) return failSigning('Choose the certificate to sign with.');
-
-  const visible = signEls.visible.value;
-  let place = null;
-  if (visible === 'custom') {
-    const index = placedPageIndex(pages);
-    if (index < 0) {
-      return failSigning(placement ? 'The page you chose for the signature isn’t among the pages being saved. Choose its place again.' : 'Choose where the signature goes.');
-    }
-    place = { page: index, x: placement.x, y: placement.y, scale: placement.scale };
+  if (!previewItems().length) return failSigning('Choose at least one thing for the stamp to show.');
+  const original = unchangedSource(pages, saveOptions);
+  if (original?.signatures.locked) {
+    return failSigning(`“${original.name}” was certified so that it can’t be changed, so it can’t take another signature.`);
   }
 
   let signer;
@@ -313,15 +412,21 @@ async function prepareSigning(pages) {
   if (Date.now() > Date.parse(signer.notAfter)) return failSigning(`This certificate expired on ${formatDay(signer.notAfter)}.`);
   if (Date.now() < Date.parse(signer.notBefore)) return failSigning(`This certificate isn't valid until ${formatDay(signer.notBefore)}.`);
 
+  const where = resolvePlacement(pages);
   const options = {
-    visible,
-    position: signEls.position.value,
-    place,
+    place: { page: where.index, w: where.w, h: where.h, fx: where.fx, fy: where.fy },
+    show: stampShow(),
     reason: signEls.reason.value.trim(),
     location: signEls.location.value.trim(),
   };
-  const { place: _, ...remembered } = options;
-  prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), ...remembered, cert: choice });
+  // Next time, start from everything used this time.
+  prefs.set('sign', {
+    cert: choice,
+    reason: options.reason,
+    location: options.location,
+    show: options.show,
+    place: rememberedPlace(where, pages.length),
+  });
   return { signer, options };
 }
 
@@ -336,13 +441,11 @@ signEls.on.addEventListener('change', () => {
   showSignError(null);
   syncSignControls();
 });
-signEls.visible.addEventListener('change', () => {
-  syncSignControls();
-  if (signEls.visible.value === 'custom' && placedPageIndex(pagesToSave()) < 0) openPlacement();
-});
-// The pages being saved decide which page numbers the chosen place refers to.
-saveForm.addEventListener('change', (e) => {
-  if (e.target.name === 'save-scope') syncSignControls();
+// The pages being saved, page numbers and properties decide whether the
+// signatures already in a PDF can be kept; the stamp's details change its preview.
+saveForm.addEventListener('input', (e) => {
+  if (e.target.name === 'stamp-show') prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
+  if (signEls.on.checked && e.target.name !== 'sign-cert') syncSignControls();
 });
 signEls.list.addEventListener('change', () => {
   chosen = chosenCertificate();
@@ -363,42 +466,58 @@ const placeEls = {
   sheet: $('#place-sheet'),
   box: $('#place-box'),
   svg: $('#place-svg'),
-  handle: $('#place-handle'),
   page: $('#place-page'),
   prev: $('#place-prev'),
   next: $('#place-next'),
 };
 const placeForm = placeEls.dlg.querySelector('form');
-let placement = null; // { pageId, x, y, scale } chosen in this session
+let placement = null; // { pageId, w, h, fx, fy } chosen in this session
 let placing = null; // the dialog's working state while it is open
 let placeToken = 0;
 
 const pagesToSave = () => (saveForm.elements['save-scope'].value === 'selected' ? selectedPages() : state.pages);
-const placedPageIndex = (pages) => (placement ? pages.findIndex((p) => p.id === placement.pageId) : -1);
 
-function placeSummary() {
-  if (!placement) return 'Choose…';
-  const pages = pagesToSave();
-  const i = placedPageIndex(pages);
-  return i < 0 ? 'Choose again…' : `Page ${i + 1} of ${pages.length}`;
+/**
+ * Where the stamp goes among pages: where it was put in this session, else
+ * where it went last time, else in the last page's bottom-right corner.
+ * Returns { index, w, h, fx, fy, how } (see fitSpot in sign.js).
+ */
+function resolvePlacement(pages) {
+  let index = placement ? pages.findIndex((p) => p.id === placement.pageId) : -1;
+  let spot = index >= 0 ? placement : null;
+  let how = 'chosen';
+  if (!spot) {
+    const saved = prefs.get('sign', SIGN_DEFAULTS).place;
+    if (Number.isFinite(saved?.w) && Number.isFinite(saved?.h)) {
+      index = saved.last ? pages.length - 1 : clamp(Math.floor(saved.page) || 0, 0, pages.length - 1);
+      spot = saved;
+      how = 'saved';
+    } else {
+      index = pages.length - 1;
+      how = 'default';
+    }
+  }
+  const [vw, vh] = visualSize(pages[index]);
+  let fitted = spot ? fitSpot(spot, vw, vh) : defaultSpot(vw, vh);
+  // Stamps of signatures the PDF keeps: go beside them, unless the place was chosen by hand.
+  const original = unchangedSource(pages, formChanges());
+  const stamps = original?.signatures.count ? signatureStamps(original.lib, index) : [];
+  const beside = how === 'chosen' ? fitted : spotBeside(fitted, vw, vh, stamps);
+  const moved = beside !== fitted;
+  fitted = beside;
+  return { index, ...fitted, how, moved, covers: spotCovers(fitted, vw, vh, stamps) };
 }
 
-/** Name to show in the preview: the chosen certificate's holder, when known. */
-function previewName() {
-  const cert = certs.list.find((c) => c.id === chosenCertificate());
-  return cert ? cert.name : 'Your name';
-}
+/** A place to remember: the spot, and the page (as "the last one" when it was). */
+const rememberedPlace = ({ index, w, h, fx, fy }, count) => ({ w, h, fx, fy, page: index, last: index === count - 1 });
 
 function openPlacement() {
   const pages = pagesToSave();
   if (!pages.length) return;
-  const index = placedPageIndex(pages);
-  const start = placement ?? prefs.get('sign', SIGN_DEFAULTS).place;
-  const layout = stampLayout({ name: previewName(), reason: signEls.reason.value.trim(), location: signEls.location.value.trim() });
-  placing = { pages, index: index < 0 ? pages.length - 1 : index, layout, x: start?.x, y: start?.y, scale: start?.scale ?? 1 };
+  const where = resolvePlacement(pages);
+  placing = { pages, index: where.index, spot: where, items: previewItems() };
   placeEls.dlg.showModal();
-  showPlacementPage(); // sizes the box before its first await, so the text below can be measured
-  drawPreviewStamp(layout);
+  showPlacementPage();
   placeEls.box.focus();
 }
 
@@ -412,17 +531,17 @@ async function showPlacementPage() {
   placeEls.next.disabled = index === pages.length - 1;
 
   const [vw, vh] = visualSize(page);
-  const fit = Math.max(0.05, Math.min((placeEls.stage.clientWidth - 32) / vw, (placeEls.stage.clientHeight - 32) / vh));
-  Object.assign(placing, { vw, vh, k: fit });
-  if (placing.x == null) Object.assign(placing, cornerPlace('bottom-right', vw, vh, placing.layout.h));
-  placeEls.sheet.style.width = `${vw * fit}px`;
-  placeEls.sheet.style.height = `${vh * fit}px`;
+  const k = Math.max(0.05, Math.min((placeEls.stage.clientWidth - 32) / vw, (placeEls.stage.clientHeight - 32) / vh));
+  const spot = fitSpot(placing.spot, vw, vh);
+  Object.assign(placing, { vw, vh, k, w: spot.w, h: spot.h, x: spot.fx * (vw - spot.w), y: spot.fy * (vh - spot.h) });
+  placeEls.sheet.style.width = `${vw * k}px`;
+  placeEls.sheet.style.height = `${vh * k}px`;
   placeEls.sheet.querySelector('canvas')?.remove();
   updatePlacementBox();
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   try {
-    const canvas = await renderPage(page, { scale: fit * dpr, rotation: page.rotation });
+    const canvas = await renderPage(page, { scale: k * dpr, rotation: page.rotation });
     if (token !== placeToken) return;
     placeEls.sheet.querySelector('canvas')?.remove();
     placeEls.sheet.prepend(canvas);
@@ -431,80 +550,78 @@ async function showPlacementPage() {
   }
 }
 
-/** Keep the box on the page, then draw it. Positions are fractions of the displayed page. */
+/** Keep the box on the page, then draw it and its text at its size. Sizes are in points of the displayed page. */
 function updatePlacementBox() {
   const p = placing;
-  p.scale = clamp(p.scale, STAMP_SCALE.min, Math.min(STAMP_SCALE.max, p.vw / p.layout.w, p.vh / p.layout.h));
-  const w = p.layout.w * p.scale;
-  const h = p.layout.h * p.scale;
-  p.x = clamp(p.x, 0, 1 - w / p.vw);
-  p.y = clamp(p.y, 0, 1 - h / p.vh);
+  p.w = clamp(p.w, Math.min(STAMP_SIZE.minW, p.vw), p.vw);
+  p.h = clamp(p.h, Math.min(STAMP_SIZE.minH, p.vh), p.vh);
+  p.x = clamp(p.x, 0, p.vw - p.w);
+  p.y = clamp(p.y, 0, p.vh - p.h);
+  p.spot = {
+    w: p.w,
+    h: p.h,
+    fx: p.vw > p.w ? p.x / (p.vw - p.w) : 0,
+    fy: p.vh > p.h ? p.y / (p.vh - p.h) : 0,
+  };
   Object.assign(placeEls.box.style, {
-    left: `${p.x * p.vw * p.k}px`,
-    top: `${p.y * p.vh * p.k}px`,
-    width: `${w * p.k}px`,
-    height: `${h * p.k}px`,
+    left: `${p.x * p.k}px`,
+    top: `${p.y * p.k}px`,
+    width: `${p.w * p.k}px`,
+    height: `${p.h * p.k}px`,
   });
-}
-
-/** An SVG copy of the stamp that will go into the PDF. */
-function drawPreviewStamp(layout) {
-  const { w, h } = layout;
-  placeEls.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  placeEls.svg.innerHTML =
-    `<rect width="3" height="${h}" fill="#2f6fed"/>` +
-    `<rect x="0.3" y="0.3" width="${w - 0.6}" height="${h - 0.6}" fill="none" stroke="#8c99ad" stroke-width="0.6"/>` +
-    layout.lines.map((l) =>
-      `<text x="${layout.x}" y="${(h - l.baseline).toFixed(2)}" font-size="${l.size}"${l.bold ? ' font-weight="bold"' : ''} fill="#1a1c24">${escapeHtml(l.text)}</text>`,
-    ).join('');
-  // Long names are made smaller in the PDF; squeeze them here too.
-  const room = w - layout.x - 7;
-  for (const text of placeEls.svg.querySelectorAll('text')) {
-    if (text.getComputedTextLength() > room) {
-      text.setAttribute('textLength', room);
-      text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
-    }
-  }
+  placeEls.svg.setAttribute('viewBox', `0 0 ${p.w} ${p.h}`);
+  placeEls.svg.setAttribute('preserveAspectRatio', 'none');
+  placeEls.svg.innerHTML = stampSvg(stampLayout(p.items, p.w, p.h));
 }
 
 let drag = null;
 
-function startDrag(e, resize) {
-  const r = placeEls.box.getBoundingClientRect();
-  drag = { resize, dx: e.clientX - r.left, dy: e.clientY - r.top, left: r.left, top: r.top };
+/** dir: which edges a handle moves ("n", "se", …), or null to move the whole box. */
+function startDrag(e, dir) {
+  drag = { dir, cx: e.clientX, cy: e.clientY, start: { x: placing.x, y: placing.y, w: placing.w, h: placing.h } };
   placeEls.box.setPointerCapture(e.pointerId);
   placeEls.box.focus();
 }
 
 placeEls.box.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || !placing) return;
   e.preventDefault();
   e.stopPropagation();
-  startDrag(e, e.target === placeEls.handle);
+  startDrag(e, e.target.dataset?.dir ?? null);
 });
 // Clicking the page moves the box there; keep the button down to go on dragging it.
 placeEls.sheet.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !placing) return;
   e.preventDefault();
   const sheet = placeEls.sheet.getBoundingClientRect();
-  const { k, layout, scale, vw, vh } = placing;
-  placing.x = (e.clientX - sheet.left - (layout.w * scale * k) / 2) / (vw * k);
-  placing.y = (e.clientY - sheet.top - (layout.h * scale * k) / 2) / (vh * k);
+  placing.x = (e.clientX - sheet.left) / placing.k - placing.w / 2;
+  placing.y = (e.clientY - sheet.top) / placing.k - placing.h / 2;
   updatePlacementBox();
-  startDrag(e, false);
+  startDrag(e, null);
 });
 placeEls.box.addEventListener('pointermove', (e) => {
   if (!drag || !placing) return;
-  const { k, layout, vw, vh } = placing;
-  if (drag.resize) {
-    // Keep the top-left corner where it is and the stamp's proportions.
-    const byX = e.clientX - drag.left;
-    const byY = (e.clientY - drag.top) * (layout.w / layout.h);
-    placing.scale = (byX + byY) / 2 / (layout.w * k);
+  const p = placing;
+  const s = drag.start;
+  const dx = (e.clientX - drag.cx) / p.k;
+  const dy = (e.clientY - drag.cy) / p.k;
+  if (!drag.dir) {
+    p.x = s.x + dx;
+    p.y = s.y + dy;
   } else {
-    const sheet = placeEls.sheet.getBoundingClientRect();
-    placing.x = (e.clientX - drag.dx - sheet.left) / (vw * k);
-    placing.y = (e.clientY - drag.dy - sheet.top) / (vh * k);
+    // Each handle moves its own edges; the opposite ones stay put.
+    const minW = Math.min(STAMP_SIZE.minW, p.vw);
+    const minH = Math.min(STAMP_SIZE.minH, p.vh);
+    if (drag.dir.includes('e')) p.w = clamp(s.w + dx, minW, p.vw - s.x);
+    if (drag.dir.includes('s')) p.h = clamp(s.h + dy, minH, p.vh - s.y);
+    if (drag.dir.includes('w')) {
+      p.x = clamp(s.x + dx, 0, s.x + s.w - minW);
+      p.w = s.x + s.w - p.x;
+    }
+    if (drag.dir.includes('n')) {
+      p.y = clamp(s.y + dy, 0, s.y + s.h - minH);
+      p.h = s.y + s.h - p.y;
+    }
   }
   updatePlacementBox();
 });
@@ -514,15 +631,31 @@ placeEls.box.addEventListener('pointercancel', endDrag);
 
 placeEls.box.addEventListener('keydown', (e) => {
   if (!placing) return;
-  const step = e.shiftKey ? 0.05 : 0.01;
-  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-  if (moves[e.key]) {
-    placing.x += moves[e.key][0];
-    placing.y += moves[e.key][1];
-  } else if (e.key === '+' || e.key === '=') placing.scale += 0.1;
-  else if (e.key === '-') placing.scale -= 0.1;
-  else if (e.key === 'Enter') placeForm.requestSubmit();
-  else return;
+  const p = placing;
+  const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (arrows[e.key]) {
+    const [ax, ay] = arrows[e.key];
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+arrows: wider or narrower, taller or shorter.
+      const step = e.shiftKey ? 10 : 2;
+      p.w += ax * step;
+      p.h += ay * step;
+    } else {
+      const step = e.shiftKey ? 0.05 : 0.01;
+      p.x += ax * step * p.vw;
+      p.y += ay * step * p.vh;
+    }
+  } else if (e.key === '+' || e.key === '=') {
+    p.w *= 1.1;
+    p.h *= 1.1;
+  } else if (e.key === '-') {
+    p.w /= 1.1;
+    p.h /= 1.1;
+  } else if (e.key === 'Enter') {
+    placeForm.requestSubmit();
+  } else {
+    return;
+  }
   e.preventDefault();
   updatePlacementBox();
 });
@@ -538,10 +671,9 @@ placeEls.next.addEventListener('click', () => placementStep(1));
 
 placeForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const { pages, index, x, y, scale } = placing;
-  placement = { pageId: pages[index].id, x, y, scale };
-  // Remember the spot (not the page) for next time.
-  prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), place: { x, y, scale } });
+  const { pages, index, spot } = placing;
+  placement = { pageId: pages[index].id, ...spot };
+  prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), place: rememberedPlace({ index, ...spot }, pages.length) });
   placeEls.dlg.close('ok');
   showSignError(null);
   syncSignControls();
@@ -551,13 +683,10 @@ placeEls.dlg.addEventListener('close', () => {
   drag = null;
   placing = null;
   placeEls.sheet.querySelector('canvas')?.remove();
-  // Cancelled without ever choosing: don't leave "Where I choose" selected with no place.
-  if (!placement && signEls.visible.value === 'custom') {
-    signEls.visible.value = 'last';
-    syncSignControls();
-  }
+  placeEls.svg.replaceChildren();
 });
 $('#place-open').addEventListener('click', openPlacement);
+signEls.preview.addEventListener('click', openPlacement);
 window.addEventListener('resize', () => {
   if (placing) showPlacementPage();
 });

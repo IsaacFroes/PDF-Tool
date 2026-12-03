@@ -144,6 +144,7 @@ namespace PdfToolSigning
             sb.Append("\"id\":").Append(Json(cert.Thumbprint));
             sb.Append(",\"name\":").Append(Json(DisplayName(cert)));
             sb.Append(",\"subject\":").Append(Json(cert.Subject));
+            sb.Append(",\"serialNumber\":").Append(Json(SubjectSerialNumber(cert)));
             sb.Append(",\"issuer\":").Append(Json(issuer));
             sb.Append(",\"notBefore\":").Append(Json(cert.NotBefore.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
             sb.Append(",\"notAfter\":").Append(Json(cert.NotAfter.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)));
@@ -159,6 +160,43 @@ namespace PdfToolSigning
             if (string.IsNullOrEmpty(name)) name = cert.Subject;
             name = Regex.Replace(name, @"\s*\((FIRMA|AUTENTICACI[O\u00D3]N|SIGNATURE|AUTHENTICATION)\)\s*$", "", RegexOptions.IgnoreCase);
             return name.Trim();
+        }
+
+        /// The subject's serialNumber attribute (OID 2.5.4.5): on Spanish certificates the
+        /// holder's DNI or NIE, usually written as "IDCES-12345678Z". Empty when there is none.
+        static string SubjectSerialNumber(X509Certificate2 cert)
+        {
+            byte[] raw = cert.SubjectName.RawData;
+            try
+            {
+                byte tag;
+                int start, length;
+                Der.Read(raw, 0, out tag, out start, out length); // Name: SEQUENCE OF RelativeDistinguishedName
+                for (int rdn = start; rdn < start + length; )
+                {
+                    int setStart, setLength;
+                    int nextRdn = Der.Read(raw, rdn, out tag, out setStart, out setLength); // SET OF AttributeTypeAndValue
+                    for (int atv = setStart; atv < setStart + setLength; )
+                    {
+                        int atvStart, atvLength, oidStart, oidLength, valueStart, valueLength;
+                        int nextAtv = Der.Read(raw, atv, out tag, out atvStart, out atvLength);
+                        int valuePos = Der.Read(raw, atvStart, out tag, out oidStart, out oidLength);
+                        bool serialNumber = tag == 0x06 && oidLength == 3
+                            && raw[oidStart] == 0x55 && raw[oidStart + 1] == 0x04 && raw[oidStart + 2] == 0x05;
+                        if (serialNumber)
+                        {
+                            Der.Read(raw, valuePos, out tag, out valueStart, out valueLength);
+                            return Encoding.UTF8.GetString(raw, valueStart, valueLength).Trim();
+                        }
+                        atv = nextAtv;
+                    }
+                    rdn = nextRdn;
+                }
+            }
+            catch (FormatException)
+            {
+            }
+            return "";
         }
 
         static string KeyProvider(X509Certificate2 cert)
