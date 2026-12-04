@@ -11,6 +11,7 @@
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFString, decodePDFRawStream } from '../vendor/pdf-lib.esm.min.js';
 import * as der from './der.js';
 import { callHelper } from './sign.js';
+import { t } from './i18n.js';
 
 const OID = {
   signedData: '1.2.840.113549.1.7.2',
@@ -62,7 +63,7 @@ export async function readSignatures(bytes, doc) {
     try {
       items.push(await readOne(bytes, field));
     } catch (err) {
-      items.push({ type: 'signature', field: field.name, page: field.page, integrity: 'invalid', detail: `The signature can’t be read (${err.message}).` });
+      items.push({ type: 'signature', field: field.name, page: field.page, integrity: 'invalid', detail: t('The signature can’t be read ({reason}).', { reason: err.message }) });
     }
   }
   items.sort((a, b) => (a.end ?? Infinity) - (b.end ?? Infinity));
@@ -141,7 +142,7 @@ async function readOne(bytes, { name: field, page, value: v }) {
     numbers.length === 4 && a === 0 && b > 0 && c > b && d >= 0 && c + d <= bytes.length &&
     bytes[b] === 0x3c /* < */ && bytes[c - 1] === 0x3e /* > */;
   if (!sane) {
-    return { ...item, integrity: 'invalid', detail: 'Its byte range is damaged, so it doesn’t say which part of the file it signs.' };
+    return { ...item, integrity: 'invalid', detail: t('Its byte range is damaged, so it doesn’t say which part of the file it signs.') };
   }
   item.range = numbers;
   item.end = c + d;
@@ -151,7 +152,7 @@ async function readOne(bytes, { name: field, page, value: v }) {
 
   const contents = v.lookup(PDFName.of('Contents'));
   const blob = contents instanceof PDFHexString || contents instanceof PDFString ? contents.asBytes() : null;
-  if (!blob?.length) return { ...item, integrity: 'invalid', detail: 'It has no signature value.' };
+  if (!blob?.length) return { ...item, integrity: 'invalid', detail: t('It has no signature value.') };
   const subFilter = nameOf('SubFilter');
 
   if (item.type === 'timestamp') {
@@ -169,7 +170,7 @@ async function readOne(bytes, { name: field, page, value: v }) {
     return item;
   }
   if (!DETACHED.has(subFilter)) {
-    return { ...item, detail: `PDF Tool can’t check this kind of signature (${subFilter || 'unknown'}). Acrobat Reader can.` };
+    return { ...item, detail: t('PDF Tool can’t check this kind of signature ({kind}). Acrobat Reader can.', { kind: subFilter || '?' }) };
   }
 
   const cms = parseCms(blob);
@@ -389,26 +390,26 @@ function attributeMap(node) {
  */
 async function verifySigner(cms, content) {
   const signer = cms.signer;
-  if (!signer) return { integrity: 'invalid', detail: 'The signature has no signer.', cert: null };
+  if (!signer) return { integrity: 'invalid', detail: t('The signature has no signer.'), cert: null };
   const cert = cms.certs.find((c) => isSigner(c, signer.sid)) ?? null;
-  if (!cert) return { integrity: 'unsupported', detail: 'The signer’s certificate isn’t in the signature, so it can’t be checked.', cert };
+  if (!cert) return { integrity: 'unsupported', detail: t('The signer’s certificate isn’t in the signature, so it can’t be checked.'), cert };
   const hash = HASHES[signer.digestAlgorithm];
-  if (!hash) return { integrity: 'unsupported', detail: 'The signature uses a hash PDF Tool doesn’t know.', cert };
+  if (!hash) return { integrity: 'unsupported', detail: t('The signature uses a hash PDF Tool doesn’t know.'), cert };
 
   let data = content;
   if (signer.signedAttributes) {
     const expected = signer.attributes.get(OID.messageDigest);
     const actual = new Uint8Array(await crypto.subtle.digest(hash, content));
     if (!expected || !der.sameBytes(der.content(expected), actual)) {
-      return { integrity: 'changed', detail: 'The signed part of the document has been changed since it was signed.', cert };
+      return { integrity: 'changed', detail: t('The signed part of the document has been changed since it was signed.'), cert };
     }
     // The signature is over the attributes, encoded as a SET.
     data = der.whole(signer.signedAttributes).slice();
     data[0] = 0x31;
   }
   const valid = await verifyWithKey(cert, signer, hash, data);
-  if (valid === null) return { integrity: 'unsupported', detail: 'The signature uses a kind of key PDF Tool can’t check.', cert };
-  if (!valid) return { integrity: 'invalid', detail: 'The signature doesn’t match the signer’s certificate.', cert };
+  if (valid === null) return { integrity: 'unsupported', detail: t('The signature uses a kind of key PDF Tool can’t check.'), cert };
+  if (!valid) return { integrity: 'invalid', detail: t('The signature doesn’t match the signer’s certificate.'), cert };
   return { integrity: 'valid', detail: '', cert };
 }
 
@@ -474,9 +475,9 @@ async function checkToken(bytes, data) {
   try {
     cms = parseCms(bytes);
   } catch {
-    return failed('invalid', 'Its timestamp can’t be read.');
+    return failed('invalid', t('Its timestamp can’t be read.'));
   }
-  if (cms.contentType !== OID.tstInfo || !cms.content) return failed('invalid', 'Its timestamp isn’t a timestamp.');
+  if (cms.contentType !== OID.tstInfo || !cms.content) return failed('invalid', t('Its timestamp isn’t a timestamp.'));
   const fields = der.kids(der.read(cms.content, 0));
   const [algorithm, hashed] = der.kids(fields[2]);
   const hash = HASHES[der.oid(der.kids(algorithm)[0])];
@@ -484,10 +485,10 @@ async function checkToken(bytes, data) {
   const result = await verifySigner(cms, cms.content);
   const certs = orderCertificates(cms.certs, result.cert);
   const base = { time, tsa: result.cert?.subject.name ?? '', cert: result.cert, certs };
-  if (!hash) return { ...base, ok: false, integrity: 'unsupported', detail: 'Its timestamp uses a hash PDF Tool doesn’t know.' };
+  if (!hash) return { ...base, ok: false, integrity: 'unsupported', detail: t('Its timestamp uses a hash PDF Tool doesn’t know.') };
   const imprint = new Uint8Array(await crypto.subtle.digest(hash, data));
   if (!der.sameBytes(imprint, der.content(hashed))) {
-    return { ...base, ok: false, integrity: 'changed', detail: 'What was timestamped has been changed since.' };
+    return { ...base, ok: false, integrity: 'changed', detail: t('What was timestamped has been changed since.') };
   }
   if (result.integrity !== 'valid') return { ...base, ok: false, integrity: result.integrity, detail: result.detail };
   return { ...base, ok: true, integrity: 'valid', detail: '' };

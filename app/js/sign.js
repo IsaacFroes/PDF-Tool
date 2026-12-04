@@ -20,6 +20,7 @@ import {
   PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef,
   PDFString, PDFTrailer, PDFTrailerDict, StandardFontEmbedder, StandardFonts,
 } from '../vendor/pdf-lib.esm.min.js';
+import { t, lang } from './i18n.js';
 import { canvasToBlob, clamp, escapeHtml, normAngle } from './util.js';
 
 /** Room reserved in the PDF for the signature (a CMS structure with the certificate chain), in bytes. */
@@ -37,6 +38,7 @@ export class SignError extends Error {
   }
 }
 
+/** Messages for the helper's error codes, in English: t() translates them where they're used. */
 const MESSAGES = {
   unsupported: 'Digital signatures need PDF Tool for Windows (PDF Tool.exe).',
   unavailable: "PDF Tool's background helper isn't running. Save your work, then reopen PDF Tool.",
@@ -56,11 +58,11 @@ async function call(action, fields = {}) {
     response = await fetch(`/__pdftool_sign/${action}`, {
       method: 'POST',
       headers: { 'X-PDFTool': '1', 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields),
+      body: new URLSearchParams({ ...fields, lang }), // the helper answers in PDF Tool's language
       cache: 'no-store',
     });
   } catch {
-    throw new SignError('unavailable', MESSAGES.unavailable);
+    throw new SignError('unavailable', t(MESSAGES.unavailable));
   }
   let data = null;
   try {
@@ -70,7 +72,7 @@ async function call(action, fields = {}) {
   }
   if (!data || data.error) {
     const code = data?.code ?? (response.ok || [404, 405, 501].includes(response.status) ? 'unsupported' : 'failed');
-    throw new SignError(code, MESSAGES[code] ?? data?.error ?? `Signing failed (error ${response.status}).`);
+    throw new SignError(code, MESSAGES[code] ? t(MESSAGES[code]) : data?.error ?? t('Signing failed (error {status}).', { status: response.status }));
   }
   return data;
 }
@@ -299,7 +301,7 @@ function isSignatureField(dict) {
  */
 export async function signPdf(bytes, signer, options) {
   const {
-    place = null, field = null, show = STAMP_DEFAULTS, image = null, reason = '', location = '', certify = 0, fields = [],
+    place = null, field = null, show = STAMP_DEFAULTS, image = null, reason = '', location = '', language = '', certify = 0, fields = [],
     tsa = '', ltv = false, onTimestampError = null, onNote = null,
   } = options;
   const date = new Date();
@@ -309,7 +311,7 @@ export async function signPdf(bytes, signer, options) {
 
   const pages = doc.getPages();
   const target = field ? emptySignatureFields(doc).find((f) => f.ref[0] === field[0] && f.ref[1] === field[1]) : null;
-  if (field && !target) throw new SignError('failed', 'The signature field to sign in is no longer in the PDF.');
+  if (field && !target) throw new SignError('failed', t('The signature field to sign in is no longer in the PDF.'));
   const page = pages[target ? target.page : clamp(place.page, 0, pages.length - 1)];
   let spot = place;
   if (target) {
@@ -317,7 +319,7 @@ export async function signPdf(bytes, signer, options) {
     spot = { w: target.w, h: target.h, fx: vw > target.w ? target.x / (vw - target.w) : 0, fy: vh > target.h ? target.y / (vh - target.h) : 0 };
   }
   const picture = show.image && image?.bytes ? image : null;
-  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), spot.w, spot.h, picture);
+  const layout = stampLayout(stampItems(signer, { show, reason, location, date, language }), spot.w, spot.h, picture);
   const stamp = await drawStamp(doc, page, layout, spot, picture);
   const signature = addSignature(context, signer, { reason, location, date, reserve, certify });
   if (certify) certifyDocument(doc, changed, signature);
@@ -331,7 +333,7 @@ export async function signPdf(bytes, signer, options) {
   const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
   if (tsa) request.tsa = tsa;
   const { cms, timestampError } = await call('sign', request);
-  if (timestampError && !(await onTimestampError?.(timestampError))) throw new SignError('cancelled', MESSAGES.cancelled);
+  if (timestampError && !(await onTimestampError?.(timestampError))) throw new SignError('cancelled', t(MESSAGES.cancelled));
   writeContents(out, contentsStart, cms, reserve);
   if (!ltv) return out;
 
@@ -341,17 +343,17 @@ export async function signPdf(bytes, signer, options) {
     const data = await call('validation', { cms });
     result = await addValidationData(out, data);
     if (data.missing?.length) {
-      onNote?.(`Saved with long-term validation data, but without the revocation status of ${data.missing.join(', ')}, which couldn’t be fetched.`);
+      onNote?.(t('Saved with long-term validation data, but without the revocation status of {names}, which couldn’t be fetched.', { names: data.missing.join(', ') }));
     }
   } catch (err) {
-    onNote?.(`Saved without long-term validation data: ${err.message}`);
+    onNote?.(t('Saved without long-term validation data: {reason}', { reason: err.message }));
     return out;
   }
   if (tsa && !timestampError) {
     try {
       result = await addDocumentTimestamp(result, tsa);
     } catch (err) {
-      onNote?.(`Saved with long-term validation data, but without its document timestamp: ${err.message}`);
+      onNote?.(t('Saved with long-term validation data, but without its document timestamp: {reason}', { reason: err.message }));
     }
   }
   return result;
@@ -398,13 +400,13 @@ async function digestAround(out, contentsStart, contentsEnd) {
 
 function writeContents(out, contentsStart, base64, reserve) {
   const hex = toHex(base64ToBytes(base64));
-  if (hex.length > reserve * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
+  if (hex.length > reserve * 2) throw new SignError('failed', t('The signature is larger than the space reserved for it.'));
   for (let i = 0; i < hex.length; i++) out[contentsStart + 1 + i] = hex.charCodeAt(i);
 }
 
 /** The Document Security Store: the certificates, OCSP answers and CRLs (base64) the helper gathered. */
 async function addValidationData(bytes, { certs = [], ocsps = [], crls = [] }) {
-  if (!certs.length && !ocsps.length && !crls.length) throw new Error('none could be fetched.');
+  if (!certs.length && !ocsps.length && !crls.length) throw new Error(t('none could be fetched.'));
   const update = await openUpdate(bytes);
   const { doc, context, changed } = update;
   const dss = child(context, changed, { obj: doc.catalog, ref: context.trailerInfo.Root }, 'DSS', () => context.obj({}));
@@ -607,11 +609,11 @@ function lastCrossReference(bytes) {
   const tail = latin1(bytes.subarray(tailStart));
   const at = tail.lastIndexOf('startxref');
   const offset = at < 0 ? NaN : Number(/^startxref\s+(\d+)/.exec(tail.slice(at))?.[1]);
-  if (!(offset >= 0 && offset < bytes.length)) throw new SignError('damaged', MESSAGES.damaged);
+  if (!(offset >= 0 && offset < bytes.length)) throw new SignError('damaged', t(MESSAGES.damaged));
 
   const head = latin1(bytes.subarray(offset, Math.min(bytes.length, offset + 64)));
   const stream = /^\s*\d+\s+\d+\s+obj/.test(head);
-  if (!stream && !/^\s*xref/.test(head)) throw new SignError('damaged', MESSAGES.damaged);
+  if (!stream && !/^\s*xref/.test(head)) throw new SignError('damaged', t(MESSAGES.damaged));
   // The trailer follows a table; a stream's dictionary starts it.
   const trailerAt = stream ? offset : indexOf(bytes, 'trailer', offset);
   const trailer = trailerAt < 0 ? '' : latin1(bytes.subarray(trailerAt, Math.min(bytes.length, trailerAt + 4096)));
@@ -680,11 +682,11 @@ function serialize(obj) {
 /** Write the real ByteRange over the placeholder, which is after from. Returns where the signature's hex string starts and ends. */
 function fillByteRange(bytes, from, reserve) {
   const at = indexOf(bytes, BYTE_RANGE_PLACEHOLDER, from);
-  if (at < 0 || indexOf(bytes, BYTE_RANGE_PLACEHOLDER, at + 1) >= 0) throw new Error('The signature placeholder could not be found.');
+  if (at < 0 || indexOf(bytes, BYTE_RANGE_PLACEHOLDER, at + 1) >= 0) throw new Error(t('The signature’s placeholder can’t be found.'));
   const marker = indexOf(bytes, '/Contents <', at);
   const contentsStart = marker + '/Contents '.length;
   const contentsEnd = contentsStart + reserve * 2 + 2;
-  if (marker < 0 || bytes[contentsEnd - 1] !== 0x3e /* > */) throw new Error('The signature placeholder could not be found.');
+  if (marker < 0 || bytes[contentsEnd - 1] !== 0x3e /* > */) throw new Error(t('The signature’s placeholder can’t be found.'));
 
   const range = `[0 ${contentsStart} ${contentsEnd} ${bytes.length - contentsEnd}`;
   const text = range + ' '.repeat(BYTE_RANGE_PLACEHOLDER.length - range.length - 1) + ']';
@@ -709,13 +711,14 @@ const STAMP_TEXT = {
   pt: { signedBy: 'Assinado digitalmente por', date: 'Data', time: 'Hora', reason: 'Motivo', location: 'Local', issuer: 'Emissor' },
 };
 
-/** The stamp is written in the language of the browser, when it's Spanish or Portuguese. */
-function stampText() {
-  for (const lang of navigator.languages ?? [navigator.language]) {
-    const t = STAMP_TEXT[String(lang).slice(0, 2).toLowerCase()];
-    if (t) return t;
-  }
-  return STAMP_TEXT.en;
+/**
+ * The language a stamp is written in: the one chosen (en, es or pt), else
+ * PDF Tool's. It is a choice of its own: a document in Spanish may well be
+ * signed by someone who uses PDF Tool in Portuguese.
+ */
+export function stampLanguage(chosen) {
+  if (STAMP_TEXT[chosen]) return chosen;
+  return lang === 'pt-BR' ? 'pt' : STAMP_TEXT[lang] ? lang : 'en';
 }
 
 /** What the stamp can show, and what it shows unless the person chooses otherwise. */
@@ -747,18 +750,18 @@ function holderName(signer) {
 }
 
 /** The stamp's lines of text, before they are laid out: [{ text, bold? }]. */
-export function stampItems(signer, { show = STAMP_DEFAULTS, reason = '', location = '', date = new Date() } = {}) {
-  const t = stampText();
+export function stampItems(signer, { show = STAMP_DEFAULTS, reason = '', location = '', date = new Date(), language = '' } = {}) {
+  const words = STAMP_TEXT[stampLanguage(language)];
   const items = [];
-  if (show.heading) items.push({ text: t.signedBy });
+  if (show.heading) items.push({ text: words.signedBy });
   if (show.name) items.push({ text: holderName(signer), bold: true });
   const id = show.id && idNumber(signer);
   if (id) items.push({ text: `${id.label}: ${id.number}` });
   const when = [show.date && formatDay(date), show.time && formatTime(date)].filter(Boolean).join(' ');
-  if (when) items.push({ text: `${show.date ? t.date : t.time}: ${when}` });
-  if (show.reason && reason) items.push({ text: `${t.reason}: ${reason}` });
-  if (show.location && location) items.push({ text: `${t.location}: ${location}` });
-  if (show.issuer && signer?.issuer) items.push({ text: `${t.issuer}: ${signer.issuer}` });
+  if (when) items.push({ text: `${show.date ? words.date : words.time}: ${when}` });
+  if (show.reason && reason) items.push({ text: `${words.reason}: ${reason}` });
+  if (show.location && location) items.push({ text: `${words.location}: ${location}` });
+  if (show.issuer && signer?.issuer) items.push({ text: `${words.issuer}: ${signer.issuer}` });
   return items.filter((item) => item.text.trim());
 }
 

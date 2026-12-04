@@ -1,3 +1,5 @@
+import { t, tn } from './i18n.js';
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -5,7 +7,6 @@ export const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#
 
 export const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 export const normAngle = (deg) => ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
-export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 export const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
 
 export function escapeHtml(text) {
@@ -50,14 +51,16 @@ export function describePages(indices) {
 export function parseRanges(text, total) {
   const groups = [];
   const tokens = text.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
-  if (!tokens.length) return { error: 'Enter at least one page range.' };
+  if (!tokens.length) return { error: t('Enter at least one page range.') };
   for (const token of tokens) {
     const m = token.match(/^(\d+)?\s*(?:(-|–|to)\s*(\d+)?)?$/i);
-    if (!m || (!m[1] && !m[3])) return { error: `“${token}” isn't a page or range.` };
+    if (!m || (!m[1] && !m[3])) return { error: t('“{text}” isn’t a page or a range.', { text: token }) };
     const from = m[1] ? Number(m[1]) : 1;
     const to = m[2] ? (m[3] ? Number(m[3]) : total) : from;
     for (const n of [from, to]) {
-      if (n < 1 || n > total) return { error: `Page ${n} doesn't exist (there ${total === 1 ? 'is 1 page' : `are ${total} pages`}).` };
+      if (n < 1 || n > total) {
+        return { error: tn(total, 'Page {page} doesn’t exist (there is {n} page).', 'Page {page} doesn’t exist (there are {n} pages).', { page: n }) };
+      }
     }
     const group = [];
     const step = from <= to ? 1 : -1;
@@ -69,7 +72,7 @@ export function parseRanges(text, total) {
 
 export function canvasToBlob(canvas, type = 'image/png', quality) {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The image could not be encoded.'))), type, quality);
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t('The image couldn’t be encoded.')))), type, quality);
   });
 }
 

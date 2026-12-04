@@ -2,6 +2,7 @@
 // image or drawn here) or a logo. It is kept in this browser, like the other
 // signing choices, and never leaves the computer except inside signed PDFs.
 
+import { t } from './i18n.js';
 import { $ } from './util.js';
 
 const KEY = 'pdftool.stampImage';
@@ -55,7 +56,7 @@ export async function useImageFile(file) {
     const img = await new Promise((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('This image can’t be read. Use a PNG or JPG file.'));
+      el.onerror = () => reject(new Error(t('This image can’t be read. Use a PNG or JPG file.')));
       el.src = url;
     });
     const k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
@@ -103,7 +104,7 @@ function trimmed(canvas) {
       if (y > bottom) bottom = y;
     }
   }
-  if (right < 0) throw new Error('The image looks empty: nothing darker than paper was found in it.');
+  if (right < 0) throw new Error(t('The image looks empty: nothing darker than paper was found in it.'));
   const margin = Math.round(Math.max(right - left, bottom - top) * 0.02);
   [left, top] = [Math.max(0, left - margin), Math.max(0, top - margin)];
   [right, bottom] = [Math.min(width - 1, right + margin), Math.min(height - 1, bottom + margin)];

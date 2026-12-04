@@ -133,6 +133,9 @@
           </label>
           <button class="btn sm block" id="btn-apply-layout" disabled title="Select image pages first">Apply to selected images</button>
         </section>
+        <section>
+          <label class="field"><span>Language</span><select id="lang-select"></select></label>
+        </section>
         <p class="privacy"><svg class="icon"><use href="#i-shield"/></svg>Files are processed on this computer and never uploaded.</p>
       </aside>
       <div class="scrim" id="scrim"></div>
@@ -266,6 +269,13 @@
                 <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="location"> Location</label><input id="sign-location" placeholder="Optional, e.g. a city" aria-label="Location"></div>
               </div>
               <p class="hint">The reason and location are stored in the signature even when the stamp doesn’t show them.</p>
+              <label class="field stamp-lang"><span>Language of the stamp</span>
+                <select id="stamp-lang">
+                  <option value="es">Español</option>
+                  <option value="pt">Português</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
               <div class="tsa-row">
                 <label class="checkbox"><input type="checkbox" id="tsa-on"> Add a trusted timestamp</label>
                 <input id="tsa-url" list="tsa-servers" spellcheck="false" autocomplete="off" aria-label="Timestamp server">
@@ -409,7 +419,7 @@
         <canvas class="draw-pad" id="draw-pad" width="1200" height="400"></canvas>
         <p class="hint">Sign with the mouse, a pen or your finger. PDF Tool keeps it in this browser for your next signatures.</p>
       </div>
-      <footer><button class="btn ghost" type="button" id="draw-clear">Clear</button><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Use this signature</button></footer>
+      <footer><button class="btn ghost" type="button" id="draw-clear">Start again</button><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Use this signature</button></footer>
     </form>
   </dialog>
 

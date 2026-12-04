@@ -36,6 +36,72 @@ namespace PdfToolSigning
     {
         static readonly object SignLock = new object();
 
+        // ---- The language of messages ----
+
+        [ThreadStatic] static string language; // "es" or "pt-BR" from the request's "lang" field; English when null
+
+        /// <summary>
+        /// A message in the language the app uses: english looked up in Texts, with
+        /// {0}, {1}... filled in from args. Called on the thread that handles the request.
+        /// </summary>
+        internal static string T(string english, params object[] args)
+        {
+            string[] found;
+            string text = english;
+            if (language != null && Texts.TryGetValue(english, out found)) text = language == "es" ? found[0] : found[1];
+            return args.Length == 0 ? text : string.Format(CultureInfo.InvariantCulture, text, args);
+        }
+
+        /// <summary>The culture dates are written in, for the language in use.</summary>
+        internal static CultureInfo Culture
+        {
+            get { return language != null ? new CultureInfo(language == "es" ? "es-ES" : "pt-BR") : CultureInfo.CurrentCulture; }
+        }
+
+        /// <summary>Messages by their English text: { Spanish (Spain), Portuguese (Brazil) }.</summary>
+        static readonly Dictionary<string, string[]> Texts = new Dictionary<string, string[]>
+        {
+            { "Signing was cancelled.", new[] { "Se canceló la firma.", "A assinatura foi cancelada." } },
+            { "The PIN is wrong.", new[] { "El PIN no es correcto.", "O PIN está errado." } },
+            { "The card's PIN is blocked.", new[] { "El PIN de la tarjeta está bloqueado.", "O PIN do cartão está bloqueado." } },
+            { "The card couldn't be read.", new[] { "No se pudo leer la tarjeta.", "Não foi possível ler o cartão." } },
+            { "The private key for this certificate isn't available.", new[] { "La clave privada de este certificado no está disponible.", "A chave privada deste certificado não está disponível." } },
+            { "No certificate was chosen.", new[] { "No se ha elegido ningún certificado.", "Nenhum certificado foi escolhido." } },
+            { "This certificate expired on {0}.", new[] { "Este certificado caducó el {0}.", "Este certificado expirou em {0}." } },
+            { "This certificate isn't valid until {0}.", new[] { "Este certificado no es válido hasta el {0}.", "Este certificado só é válido a partir de {0}." } },
+            { "Signing failed: {0}", new[] { "No se pudo firmar: {0}", "Não foi possível assinar: {0}" } },
+            { "Signing with your card\u2026\nIf Windows asks for your PIN, enter it to sign the PDF.", new[] { "Firmando con tu tarjeta\u2026\nSi Windows te pide el PIN, escríbelo para firmar el PDF.", "Assinando com seu cartão\u2026\nSe o Windows pedir o PIN, digite-o para assinar o PDF." } },
+            { "This certificate's key type isn't supported by its card driver.", new[] { "El controlador de la tarjeta no admite el tipo de clave de este certificado.", "O driver do cartão não suporta o tipo de chave deste certificado." } },
+            { "This certificate has been revoked, so it can't be used to sign anymore.", new[] { "Este certificado ha sido revocado, así que ya no se puede usar para firmar.", "Este certificado foi revogado, então não pode mais ser usado para assinar." } },
+            { "The authority that issued this certificate ({0}) has been revoked, so the certificate can't be used to sign anymore.", new[] { "La autoridad que emitió este certificado ({0}) ha sido revocada, así que el certificado ya no se puede usar para firmar.", "A autoridade que emitiu este certificado ({0}) foi revogada, então o certificado não pode mais ser usado para assinar." } },
+            { "The certificate of the authority that issued it couldn't be found.", new[] { "No se encontró el certificado de la autoridad que lo emitió.", "O certificado da autoridade que o emitiu não foi encontrado." } },
+            { "It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.", new[] { "Procede de una autoridad en la que este equipo no confía, así que no se puede preguntar a su emisor si ha sido revocado.", "Ele vem de uma autoridade em que este computador não confia, então não é possível perguntar ao emissor se ele foi revogado." } },
+            { "Its issuer's revocation service couldn't be reached. Check your internet connection.", new[] { "No se pudo contactar con el servicio de revocación de su emisor. Comprueba tu conexión a internet.", "Não foi possível acessar o serviço de revogação do emissor. Verifique sua conexão com a internet." } },
+            { "Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.", new[] { "Su emisor no indica si ha sido revocado, o no se pudo obtener la respuesta.", "O emissor não informa se ele foi revogado, ou não foi possível obter a resposta." } },
+            { "The signature has no certificate.", new[] { "La firma no tiene certificado.", "A assinatura não tem certificado." } },
+            { "The authority that issued it ({0}) has been revoked.", new[] { "La autoridad que lo emitió ({0}) ha sido revocada.", "A autoridade que o emitiu ({0}) foi revogada." } },
+            { "Windows doesn't ask authorities it doesn't trust.", new[] { "Windows no consulta a las autoridades en las que no confía.", "O Windows não consulta autoridades em que não confia." } },
+            { "The issuer's revocation service couldn't be reached.", new[] { "No se pudo contactar con el servicio de revocación del emisor.", "Não foi possível acessar o serviço de revogação do emissor." } },
+            { "The issuer no longer says, which is usual once a certificate has expired.", new[] { "El emisor ya no lo indica, algo habitual cuando un certificado ha caducado.", "O emissor não informa mais, o que é comum depois que um certificado expira." } },
+            { "No certificate file was given.", new[] { "No se ha indicado ningún archivo de certificado.", "Nenhum arquivo de certificado foi informado." } },
+            { "The certificate file couldn't be read.", new[] { "No se pudo leer el archivo de certificado.", "Não foi possível ler o arquivo de certificado." } },
+            { "The password for the certificate file is wrong.", new[] { "La contraseña del archivo de certificado no es correcta.", "A senha do arquivo de certificado está errada." } },
+            { "This certificate file couldn't be opened. Check the password, and that it's a .pfx or .p12 file with a private key.", new[] { "No se pudo abrir este archivo de certificado. Comprueba la contraseña y que sea un archivo .pfx o .p12 con clave privada.", "Não foi possível abrir este arquivo de certificado. Verifique a senha e se é um arquivo .pfx ou .p12 com chave privada." } },
+            { "This certificate file doesn't contain a private key, so it can't sign.", new[] { "Este archivo de certificado no contiene una clave privada, así que no puede firmar.", "Este arquivo de certificado não contém uma chave privada, então não pode assinar." } },
+            { "This certificate's card or driver doesn't support SHA-256 signatures.", new[] { "La tarjeta o el controlador de este certificado no admiten firmas SHA-256.", "O cartão ou o driver deste certificado não suporta assinaturas SHA-256." } },
+            { "The request is missing data or has invalid data.", new[] { "A la solicitud le faltan datos o tiene datos no válidos.", "Faltam dados na solicitação ou ela tem dados inválidos." } },
+            { "The document digest is missing or invalid.", new[] { "Falta el resumen del documento o no es válido.", "O resumo do documento está ausente ou é inválido." } },
+            { "Unknown signing request.", new[] { "Solicitud de firma desconocida.", "Solicitação de assinatura desconhecida." } },
+            { "The timestamp server's address isn't a web address (http:// or https://).", new[] { "La dirección del servidor de sellado de tiempo no es una dirección web (http:// o https://).", "O endereço do servidor de carimbo do tempo não é um endereço web (http:// ou https://)." } },
+            { "The timestamp server {0} turned the request down (HTTP error {1}). Check its address.", new[] { "El servidor de sellado de tiempo {0} rechazó la solicitud (error HTTP {1}). Comprueba su dirección.", "O servidor de carimbo do tempo {0} recusou a solicitação (erro HTTP {1}). Verifique o endereço." } },
+            { "The timestamp server {0} couldn't be reached: {1}", new[] { "No se pudo contactar con el servidor de sellado de tiempo {0}: {1}", "Não foi possível acessar o servidor de carimbo do tempo {0}: {1}" } },
+            { "The timestamp server {0} sent an answer that isn't a timestamp.", new[] { "El servidor de sellado de tiempo {0} envió una respuesta que no es un sello de tiempo.", "O servidor de carimbo do tempo {0} enviou uma resposta que não é um carimbo do tempo." } },
+            { "The timestamp server {0} sent a timestamp that isn't validly signed.", new[] { "El servidor de sellado de tiempo {0} envió un sello de tiempo sin una firma válida.", "O servidor de carimbo do tempo {0} enviou um carimbo do tempo sem uma assinatura válida." } },
+            { "The timestamp server {0} refused to timestamp the signature (status {1}).", new[] { "El servidor de sellado de tiempo {0} se negó a sellar la firma (estado {1}).", "O servidor de carimbo do tempo {0} se recusou a carimbar a assinatura (status {1})." } },
+            { "The timestamp server {0} timestamped something other than this signature.", new[] { "El servidor de sellado de tiempo {0} selló algo distinto de esta firma.", "O servidor de carimbo do tempo {0} carimbou algo diferente desta assinatura." } },
+            { "The timestamp server {0} answered a different request.", new[] { "El servidor de sellado de tiempo {0} respondió a otra solicitud.", "O servidor de carimbo do tempo {0} respondeu a outra solicitação." } },
+        };
+
         /// <summary>
         /// Answer a request from the web app. action is "certs", "inspect", "check", "sign",
         /// "timestamp", "validation" or "trust";
@@ -46,6 +112,8 @@ namespace PdfToolSigning
             try
             {
                 Dictionary<string, string> form = ParseForm(body ?? "");
+                string lang = Field(form, "lang");
+                language = lang == "es" || lang == "pt-BR" ? lang : null;
                 if (action == "certs")
                 {
                     json = "{\"certificates\":" + ListCertificates() + "}";
@@ -65,7 +133,7 @@ namespace PdfToolSigning
                 if (action == "sign")
                 {
                     byte[] digest = FromHex(Field(form, "digest"));
-                    if (digest == null || digest.Length != 32) throw new SigningException("request", "The document digest is missing or invalid.");
+                    if (digest == null || digest.Length != 32) throw new SigningException("request", T("The document digest is missing or invalid."));
                     byte[] cms;
                     string timestampError;
                     lock (SignLock) cms = Sign(form, digest, out timestampError);
@@ -76,7 +144,7 @@ namespace PdfToolSigning
                 if (action == "timestamp")
                 {
                     byte[] digest = FromHex(Field(form, "digest"));
-                    if (digest == null || digest.Length != 32) throw new SigningException("request", "The document digest is missing or invalid.");
+                    if (digest == null || digest.Length != 32) throw new SigningException("request", T("The document digest is missing or invalid."));
                     byte[] token = Timestamp.Request(Field(form, "tsa"), digest);
                     json = "{\"token\":" + Json(Convert.ToBase64String(token)) + "}";
                     return 200;
@@ -91,7 +159,7 @@ namespace PdfToolSigning
                     json = TrustReport(form);
                     return 200;
                 }
-                json = Error("request", "Unknown signing request.");
+                json = Error("request", T("Unknown signing request."));
                 return 404;
             }
             catch (SigningException ex)
@@ -288,7 +356,7 @@ namespace PdfToolSigning
 
         static X509Certificate2 FindInStore(X509Store store, string id)
         {
-            if (string.IsNullOrEmpty(id)) throw new SigningException("request", "No certificate was chosen.");
+            if (string.IsNullOrEmpty(id)) throw new SigningException("request", T("No certificate was chosen."));
             X509Certificate2Collection found = store.Certificates.Find(X509FindType.FindByThumbprint, id, false);
             if (found.Count == 0)
                 throw new SigningException("not-found", "That certificate is no longer installed. If it's on a card, insert the card and try again.");
@@ -301,8 +369,8 @@ namespace PdfToolSigning
             string tsa, out string timestampError, HashSigner signHash)
         {
             DateTime now = DateTime.Now;
-            if (now > cert.NotAfter) throw new SigningException("expired", "This certificate expired on " + cert.NotAfter.ToString("d", CultureInfo.CurrentCulture) + ".");
-            if (now < cert.NotBefore) throw new SigningException("expired", "This certificate isn't valid until " + cert.NotBefore.ToString("d", CultureInfo.CurrentCulture) + ".");
+            if (now > cert.NotAfter) throw new SigningException("expired", T("This certificate expired on {0}.", cert.NotAfter.ToString("d", Culture)));
+            if (now < cert.NotBefore) throw new SigningException("expired", T("This certificate isn't valid until {0}.", cert.NotBefore.ToString("d", Culture)));
 
             bool ec = cert.PublicKey.Oid.Value == EcKeyOid;
             byte[] signedAttributes = Cms.SignedAttributes(digest, cert);
@@ -336,6 +404,7 @@ namespace PdfToolSigning
         {
             byte[] result = null;
             Exception error = null;
+            string waiting = T("Signing with your card\u2026\nIf Windows asks for your PIN, enter it to sign the PDF.");
             var thread = new Thread(() =>
             {
                 Form window = null;
@@ -344,7 +413,7 @@ namespace PdfToolSigning
                     IntPtr hwnd = IntPtr.Zero;
                     if (showWindow)
                     {
-                        window = new WaitingWindow();
+                        window = new WaitingWindow(waiting);
                         window.Show();
                         Application.DoEvents();
                         hwnd = window.Handle;
@@ -368,14 +437,14 @@ namespace PdfToolSigning
             {
                 var known = Explain(error);
                 if (known != null) throw known;
-                throw new SigningException("failed", "Signing failed: " + error.Message);
+                throw new SigningException("failed", T("Signing failed: {0}", error.Message));
             }
             return result;
         }
 
         sealed class WaitingWindow : Form
         {
-            public WaitingWindow()
+            public WaitingWindow(string message)
             {
                 Text = "PDF Tool";
                 TopMost = true;
@@ -390,7 +459,7 @@ namespace PdfToolSigning
                 ClientSize = new Size(380, 84);
                 Controls.Add(new Label
                 {
-                    Text = "Signing with your card\u2026\nIf Windows asks for your PIN, enter it to sign the PDF.",
+                    Text = message,
                     Dock = DockStyle.Fill,
                     Padding = new Padding(16, 0, 16, 0),
                     TextAlign = ContentAlignment.MiddleLeft,
@@ -474,7 +543,7 @@ namespace PdfToolSigning
             // CryptoAPI provider (older cards and drivers): RSA only.
             try
             {
-                if (ec) throw new SigningException("algorithm", "This certificate's key type isn't supported by its card driver.");
+                if (ec) throw new SigningException("algorithm", T("This certificate's key type isn't supported by its card driver."));
                 IntPtr hashHandle;
                 if (!CryptCreateHash(handle, CalgSha256, IntPtr.Zero, 0, out hashHandle)) throw new Win32Exception(Marshal.GetLastWin32Error());
                 try
@@ -651,9 +720,9 @@ namespace PdfToolSigning
                         if ((status.Status & X509ChainStatusFlags.Revoked) != 0)
                         {
                             return RevocationReply("revoked", i == 0
-                                ? "This certificate has been revoked, so it can't be used to sign anymore."
-                                : "The authority that issued this certificate (" + element.Certificate.GetNameInfo(X509NameType.SimpleName, false)
-                                    + ") has been revoked, so the certificate can't be used to sign anymore.");
+                                ? T("This certificate has been revoked, so it can't be used to sign anymore.")
+                                : T("The authority that issued this certificate ({0}) has been revoked, so the certificate can't be used to sign anymore.",
+                                    element.Certificate.GetNameInfo(X509NameType.SimpleName, false)));
                         }
                         seen |= status.Status;
                     }
@@ -664,13 +733,13 @@ namespace PdfToolSigning
                 // authority it doesn't trust, and reports that as "offline".
                 string unknown = null;
                 if (count == 0 || !IsSelfIssued(chain.ChainElements[count - 1].Certificate) || (seen & X509ChainStatusFlags.PartialChain) != 0)
-                    unknown = "The certificate of the authority that issued it couldn't be found.";
+                    unknown = T("The certificate of the authority that issued it couldn't be found.");
                 else if ((seen & X509ChainStatusFlags.UntrustedRoot) != 0)
-                    unknown = "It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.";
+                    unknown = T("It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.");
                 else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
-                    unknown = "Its issuer's revocation service couldn't be reached. Check your internet connection.";
+                    unknown = T("Its issuer's revocation service couldn't be reached. Check your internet connection.");
                 else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
-                    unknown = "Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.";
+                    unknown = T("Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.");
                 return unknown == null ? RevocationReply("good", null) : RevocationReply("unknown", unknown);
             }
             finally
@@ -701,7 +770,7 @@ namespace PdfToolSigning
                 if (leaf == null) leaf = cert;
                 all.Add(cert);
             }
-            if (leaf == null) throw new SigningException("request", "The signature has no certificate.");
+            if (leaf == null) throw new SigningException("request", T("The signature has no certificate."));
             DateTime when;
             bool hasTime = DateTime.TryParse(Field(form, "time") ?? "", CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when);
@@ -754,22 +823,22 @@ namespace PdfToolSigning
                     if (status != 1 && Validation.RevocationDate(cert, out date)) status = 1;
                     if (status == 1) revokedOn = date.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
                     revocation = status == 1 && hasTime && timestamped && date.ToUniversalTime() > when ? "revokedLater" : "revoked";
-                    if (revokedAt > 0) detail = "The authority that issued it (" + cert.GetNameInfo(X509NameType.SimpleName, false) + ") has been revoked.";
+                    if (revokedAt > 0) detail = T("The authority that issued it ({0}) has been revoked.", cert.GetNameInfo(X509NameType.SimpleName, false));
                 }
                 else if (trust == "untrusted")
                 {
                     revocation = "unknown";
-                    detail = "Windows doesn't ask authorities it doesn't trust.";
+                    detail = T("Windows doesn't ask authorities it doesn't trust.");
                 }
                 else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
                 {
                     revocation = "unknown";
-                    detail = "The issuer's revocation service couldn't be reached.";
+                    detail = T("The issuer's revocation service couldn't be reached.");
                 }
                 else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
                 {
                     revocation = "unknown";
-                    detail = "The issuer no longer says, which is usual once a certificate has expired.";
+                    detail = T("The issuer no longer says, which is usual once a certificate has expired.");
                 }
                 else
                 {
@@ -797,7 +866,7 @@ namespace PdfToolSigning
 
             public static CertificateFile Open(string base64, string password)
             {
-                if (string.IsNullOrEmpty(base64)) throw new SigningException("request", "No certificate file was given.");
+                if (string.IsNullOrEmpty(base64)) throw new SigningException("request", T("No certificate file was given."));
                 byte[] bytes;
                 try
                 {
@@ -805,7 +874,7 @@ namespace PdfToolSigning
                 }
                 catch (FormatException)
                 {
-                    throw new SigningException("request", "The certificate file couldn't be read.");
+                    throw new SigningException("request", T("The certificate file couldn't be read."));
                 }
 
                 var file = new CertificateFile { all = new X509Certificate2Collection() };
@@ -824,8 +893,8 @@ namespace PdfToolSigning
                 catch (CryptographicException ex)
                 {
                     if ((uint)ex.HResult == 0x80070056) // ERROR_INVALID_PASSWORD
-                        throw new SigningException("password", "The password for the certificate file is wrong.");
-                    throw new SigningException("file", "This certificate file couldn't be opened. Check the password, and that it's a .pfx or .p12 file with a private key.");
+                        throw new SigningException("password", T("The password for the certificate file is wrong."));
+                    throw new SigningException("file", T("This certificate file couldn't be opened. Check the password, and that it's a .pfx or .p12 file with a private key."));
                 }
                 foreach (X509Certificate2 cert in file.all)
                 {
@@ -835,7 +904,7 @@ namespace PdfToolSigning
                 if (file.Certificate == null)
                 {
                     file.Dispose();
-                    throw new SigningException("file", "This certificate file doesn't contain a private key, so it can't sign.");
+                    throw new SigningException("file", T("This certificate file doesn't contain a private key, so it can't sign."));
                 }
                 return file;
             }
@@ -880,12 +949,12 @@ namespace PdfToolSigning
                 case 0x8010006E: // SCARD_W_CANCELLED_BY_USER
                 case 0x80100002: // SCARD_E_CANCELLED
                 case 0x80090036: // NTE_USER_CANCELLED
-                    return new SigningException("cancelled", "Signing was cancelled.");
+                    return new SigningException("cancelled", T("Signing was cancelled."));
                 case 0x8010006B: // SCARD_W_WRONG_CHV
                 case 0x8010006F: // SCARD_W_CARD_NOT_AUTHENTICATED
-                    return new SigningException("pin", "The PIN is wrong.");
+                    return new SigningException("pin", T("The PIN is wrong."));
                 case 0x8010006C: // SCARD_W_CHV_BLOCKED
-                    return new SigningException("blocked", "The card's PIN is blocked.");
+                    return new SigningException("blocked", T("The card's PIN is blocked."));
                 case 0x8010000C: // SCARD_E_NO_SMARTCARD
                 case 0x80100069: // SCARD_W_REMOVED_CARD
                 case 0x8010002E: // SCARD_E_NO_READERS_AVAILABLE
@@ -894,14 +963,14 @@ namespace PdfToolSigning
                 case 0x80100066: // SCARD_W_UNRESPONSIVE_CARD
                 case 0x80100067: // SCARD_W_UNPOWERED_CARD
                 case 0x8010000A: // SCARD_E_TIMEOUT
-                    return new SigningException("card", "The card couldn't be read.");
+                    return new SigningException("card", T("The card couldn't be read."));
                 case 0x80090016: // NTE_BAD_KEYSET
                 case 0x8009000D: // NTE_NO_KEY
                 case 0x8009200B: // CRYPT_E_NO_KEY_PROPERTY
-                    return new SigningException("key", "The private key for this certificate isn't available.");
+                    return new SigningException("key", T("The private key for this certificate isn't available."));
                 case 0x80090008: // NTE_BAD_ALGID
                 case 0x80090029: // NTE_NOT_SUPPORTED
-                    return new SigningException("algorithm", "This certificate's card or driver doesn't support SHA-256 signatures.");
+                    return new SigningException("algorithm", T("This certificate's card or driver doesn't support SHA-256 signatures."));
             }
             return new SigningException("failed", ex.Message.Trim() + " (0x" + code.ToString("X8") + ")");
         }
@@ -944,7 +1013,7 @@ namespace PdfToolSigning
                 if (!string.IsNullOrEmpty(text)) return Convert.FromBase64String(text);
             }
             catch (FormatException) { }
-            throw new SigningException("request", "The request is missing data or has invalid data.");
+            throw new SigningException("request", T("The request is missing data or has invalid data."));
         }
 
         static byte[] FromHex(string hex)
@@ -1137,7 +1206,7 @@ namespace PdfToolSigning
         {
             Uri uri;
             if (!Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-                throw new SigningService.SigningException("timestamp", "The timestamp server's address isn't a web address (http:// or https://).");
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server's address isn't a web address (http:// or https://)."));
             var nonce = new byte[8];
             using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
             nonce[0] = (byte)((nonce[0] & 0x7f) | 0x01);
@@ -1147,7 +1216,7 @@ namespace PdfToolSigning
                 Der.UnsignedInteger(nonce),
                 Der.Boolean(true)); // certReq: include the authority's certificate in the token
 
-            string server = "The timestamp server " + uri.Host;
+            string server = uri.Host;
             byte[] reply;
             try
             {
@@ -1160,13 +1229,13 @@ namespace PdfToolSigning
                 {
                     int code = (int)answer.StatusCode;
                     answer.Close();
-                    throw new SigningService.SigningException("timestamp", server + " turned the request down (HTTP error " + code + "). Check its address.");
+                    throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} turned the request down (HTTP error {1}). Check its address.", server, code));
                 }
-                throw new SigningService.SigningException("timestamp", server + " couldn't be reached: " + ex.Message);
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} couldn't be reached: {1}", server, ex.Message));
             }
             catch (IOException ex)
             {
-                throw new SigningService.SigningException("timestamp", server + " couldn't be reached: " + ex.Message);
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} couldn't be reached: {1}", server, ex.Message));
             }
             try
             {
@@ -1174,11 +1243,11 @@ namespace PdfToolSigning
             }
             catch (FormatException)
             {
-                throw new SigningService.SigningException("timestamp", server + " sent an answer that isn't a timestamp.");
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} sent an answer that isn't a timestamp.", server));
             }
             catch (CryptographicException)
             {
-                throw new SigningService.SigningException("timestamp", server + " sent a timestamp that isn't validly signed.");
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} sent a timestamp that isn't validly signed.", server));
             }
         }
 
@@ -1193,7 +1262,7 @@ namespace PdfToolSigning
             int status = 0;
             for (int i = 0; i < valueLength && i < 4; i++) status = (status << 8) | reply[valueStart + i];
             if (tag != 0x02 || status > 1 || next >= end)                                  // 0 granted, 1 granted with changes
-                throw new SigningService.SigningException("timestamp", server + " refused to timestamp the signature (status " + status + ").");
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} refused to timestamp the signature (status {1}).", server, status));
             byte[] token = Der.Slice(reply, next, Der.Read(reply, next, out tag, out start, out length));
 
             var signed = new SignedCms();
@@ -1212,7 +1281,7 @@ namespace PdfToolSigning
             int hashed = Der.Read(info, imprintStart, out tag, out valueStart, out valueLength);
             Der.Read(info, hashed, out tag, out valueStart, out valueLength);
             if (!SameInteger(info, valueStart, valueLength, hash, false))
-                throw new SigningService.SigningException("timestamp", server + " timestamped something other than this signature.");
+                throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} timestamped something other than this signature.", server));
             pos = Der.Read(info, pos, out tag, out valueStart, out valueLength);         // serialNumber
             pos = Der.Read(info, pos, out tag, out valueStart, out valueLength);         // genTime
             while (pos < infoEnd)
@@ -1225,7 +1294,7 @@ namespace PdfToolSigning
                 }
                 pos = after;
             }
-            throw new SigningService.SigningException("timestamp", server + " answered a different request.");
+            throw new SigningService.SigningException("timestamp", SigningService.T("The timestamp server {0} answered a different request.", server));
         }
 
         /// .NET Framework gives the content of non-data types with its OCTET STRING wrapper.

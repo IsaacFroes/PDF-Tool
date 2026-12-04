@@ -6,31 +6,32 @@ import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './
 import {
   listCertificates, openCertificateFile, checkCertificate, signPdf, isCardSigner, removeSignatureFields, emptySignatureFields,
   addSignatureFields, signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
+  stampLanguage,
 } from './sign.js';
+import { t, tn, formatBytes, formatDay } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
 import { visualSize } from './geometry.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
 import {
-  $, clamp, normAngle, plural, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
+  $, clamp, normAngle, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
   pickSaveLocation, pickFolder, writeToHandle, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
 } from './util.js';
 
-const formatBytes = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const selectedIndices = () => state.pages.flatMap((p, i) => (state.selection.has(p.id) ? [i] : []));
 
 /** A sensible base file name: the source's name if everything comes from one file. */
 function baseName() {
   const ids = new Set(state.pages.map((p) => p.sourceId).filter(Boolean));
   if (ids.size === 1) return stripExt(state.sources.get([...ids][0]).name);
-  return ids.size ? 'merged' : 'document';
+  return ids.size ? t('merged') : t('document');
 }
 
 function setScopeControls(prefix) {
   const total = state.pages.length;
   const sel = state.selection.size;
   $(`#${prefix}-count-all`).textContent = `(${total})`;
-  $(`#${prefix}-count-sel`).textContent = sel ? `(${sel})` : '(none selected)';
+  $(`#${prefix}-count-sel`).textContent = sel ? `(${sel})` : t('(none selected)');
   const selectedRadio = $(`#${prefix}-scope-selected`);
   selectedRadio.disabled = sel === 0;
   // Clicking a page selects it, so a selection is often incidental: default to everything.
@@ -58,7 +59,8 @@ const SAVE_DEFAULTS = { pnOn: false, pnFormat: 'n', pnPos: 'bottom-center', pnSt
 export function openSaveDialog({ sign = false } = {}) {
   if (!state.pages.length) return;
   const p = prefs.get('save', SAVE_DEFAULTS);
-  $('#save-name').value = `${baseName()}${baseName() === 'merged' ? '' : '-edited'}.pdf`;
+  const base = baseName();
+  $('#save-name').value = `${base === t('merged') ? base : t('{name}-edited', { name: base })}.pdf`;
   $('#pn-on').checked = p.pnOn;
   $('#pn-format').value = p.pnFormat;
   $('#pn-pos').value = p.pnPos;
@@ -98,12 +100,12 @@ saveForm.addEventListener('submit', async (e) => {
     signing = await prepareSigning(pages, options, fields);
     if (!signing) return; // the problem is shown in the dialog
   } else if (fields.length && unchangedSource(pages, options)?.signatures.certified) {
-    showOthersError('This PDF is certified, which doesn’t allow adding signature fields to it.');
+    showOthersError(t('This PDF is certified, which doesn’t allow adding signature fields to it.'));
     return;
   }
   let handle;
   try {
-    handle = await pickSaveLocation(name, 'PDF document', 'application/pdf', '.pdf');
+    handle = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
   } catch {
     return; // picker cancelled: leave the dialog open
   }
@@ -119,7 +121,7 @@ saveForm.addEventListener('submit', async (e) => {
 async function savePdf(pages, name, handle, options = {}, signing = null, fields = []) {
   const notes = [];
   try {
-    const bytes = await withBusy(`Creating ${name}…`, async (progress) => {
+    const bytes = await withBusy(t('Creating {name}…', { name }), async (progress) => {
       // A PDF saved or signed as it is keeps everything in it, its signatures included.
       const original = unchangedSource(pages, options);
       const kept = original && (signing || original.signatures.count) ? await readSource(original) : null;
@@ -133,28 +135,28 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
         removeSignatureFields(doc);
         base = await doc.save();
       }
-      progress(0.9, isCardSigner(signing.signer) ? 'Signing with your card… If Windows asks for your PIN, enter it in its window.' : 'Signing…');
+      progress(0.9, isCardSigner(signing.signer) ? t('Signing with your card… If Windows asks for your PIN, enter it in its window.') : t('Signing…'));
       return signPdf(base, signing.signer, {
         ...signing.options,
         onNote: (message) => notes.push(message),
         onTimestampError: (message) =>
           confirmDialog({
-            title: 'No timestamp',
-            message: `The signature is ready, but it couldn’t be timestamped. ${message}\n\nSave it without a timestamp? The signature is still valid; its time is then your computer’s.`,
-            okText: 'Save without timestamp',
+            title: t('No timestamp'),
+            message: t('The signature is ready, but it couldn’t be timestamped. {reason}\n\nSave it without a timestamp? The signature is still valid; its time is then your computer’s.', { reason: message }),
+            okText: t('Save without timestamp'),
           }),
       });
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
     if (handle) await writeToHandle(handle, blob);
     else downloadBlob(blob, name);
-    const what = signing ? 'Signed and saved' : 'Saved';
-    toast(`${what} ${handle?.name ?? name} · ${plural(pages.length, 'page')} · ${formatBytes(blob.size)}`, { type: 'success' });
+    const params = { name: handle?.name ?? name, pages: tn(pages.length, '{n} page', '{n} pages'), size: formatBytes(blob.size) };
+    toast(signing ? t('Signed and saved {name} · {pages} · {size}', params) : t('Saved {name} · {pages} · {size}', params), { type: 'success' });
     for (const note of notes) toast(note, { timeout: 15000 });
     return true;
   } catch (err) {
-    if (err?.code === 'cancelled') toast('Signing was cancelled, so the PDF was not saved.');
-    else reportError(signing ? "Couldn't sign the PDF" : "Couldn't create the PDF", err);
+    if (err?.code === 'cancelled') toast(t('Signing was cancelled, so the PDF wasn’t saved.'));
+    else reportError(signing ? t('Couldn’t sign the PDF') : t('Couldn’t create the PDF'), err);
     return false;
   }
 }
@@ -179,12 +181,12 @@ async function readSource(source) {
   } catch {
     /* the file was changed, moved or deleted since it was opened */
   }
-  throw new Error(`“${source.name}” changed since PDF Tool opened it. Open it again.`);
+  throw new Error(t('“{name}” changed since PDF Tool opened it. Open it again.', { name: source.name }));
 }
 
 // ---- Digital signature (part of the Save dialog) ----
 
-const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA, ltv: true };
+const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA, ltv: true, stampLang: '' };
 const signEls = {
   on: $('#sign-on'),
   group: $('#sign-group'),
@@ -213,6 +215,7 @@ const signEls = {
   show: [...saveForm.querySelectorAll('input[name="stamp-show"]')],
   reason: $('#sign-reason'),
   location: $('#sign-location'),
+  stampLang: $('#stamp-lang'),
   error: $('#sign-error'),
   ok: $('#save-ok'),
 };
@@ -229,6 +232,7 @@ function openSignOptions(sign) {
   for (const box of signEls.show) box.checked = Boolean(show[box.value]);
   signEls.reason.value = p.reason;
   signEls.location.value = p.location;
+  signEls.stampLang.value = stampLanguage(p.stampLang);
   signEls.tsaOn.checked = p.tsaOn;
   signEls.tsa.value = p.tsa || DEFAULT_TSA;
   signEls.ltv.checked = p.ltv ?? true;
@@ -244,7 +248,7 @@ function syncSignControls() {
   const on = signEls.on.checked;
   signEls.options.hidden = !on;
   signEls.ok.querySelector('use').setAttribute('href', on ? '#i-pen' : '#i-download');
-  signEls.ok.querySelector('span').textContent = on ? 'Sign and save' : 'Save';
+  signEls.ok.querySelector('span').textContent = on ? t('Sign and save') : t('Save');
   signEls.file.hidden = chosenCertificate() !== 'file';
   signEls.tsa.disabled = !signEls.tsaOn.checked;
   if (on) {
@@ -264,11 +268,16 @@ const stampShow = () => Object.fromEntries(signEls.show.map((box) => [box.value,
 
 /** The certificate the stamp will name, or a stand-in until it's known. */
 function previewSigner() {
-  return certs.list.find((c) => c.id === chosenCertificate()) ?? { name: 'Your name', serialNumber: '12345678Z', issuer: 'Your certificate’s issuer' };
+  return certs.list.find((c) => c.id === chosenCertificate()) ?? { name: t('Your name'), serialNumber: '12345678Z', issuer: t('Your certificate’s issuer') };
 }
 
 const previewItems = () =>
-  stampItems(previewSigner(), { show: stampShow(), reason: signEls.reason.value.trim(), location: signEls.location.value.trim() });
+  stampItems(previewSigner(), {
+    show: stampShow(),
+    reason: signEls.reason.value.trim(),
+    location: signEls.location.value.trim(),
+    language: signEls.stampLang.value,
+  });
 
 /** The parts of the Save dialog that change the document, besides its pages. */
 const formChanges = () => ({
@@ -286,7 +295,7 @@ function updateImageControls() {
   if (image) signEls.imageThumb.querySelector('img').src = image.url;
   signEls.imageRemove.hidden = !image;
   signEls.imageOn.disabled = !image;
-  signEls.imageChoose.lastChild.textContent = image ? 'Another image…' : 'Choose image…';
+  signEls.imageChoose.lastChild.textContent = image ? t('Another image…') : t('Choose image…');
 }
 
 /** Only the first signature of a document can certify it. */
@@ -332,16 +341,22 @@ function updateSignNote() {
   let text = '';
   let warning = false;
   if (original?.signatures.locked) {
-    text = `“${original.name}” was certified so that it can’t be changed: another signature would make its certification invalid.`;
+    text = t('“{name}” was certified so that it can’t be changed: another signature would make its certification invalid.', { name: original.name });
     warning = true;
   } else if (original?.signatures.count) {
     const n = original.signatures.count;
-    text = `“${original.name}” already has ${plural(n, 'signature')}. Yours is added after ${n === 1 ? 'it, and it stays' : 'them, and they stay'} valid.`;
+    text = tn(
+      n,
+      '“{name}” already has {n} signature. Yours is added after it, and it stays valid.',
+      '“{name}” already has {n} signatures. Yours is added after them, and they stay valid.',
+      { name: original.name },
+    );
   } else {
     const signed = [...new Set(pages.map((p) => state.sources.get(p.sourceId)))].filter((s) => s?.signatures?.count);
     if (signed.length) {
-      const which = signed.length === 1 ? `“${signed[0].name}” is signed` : 'Some of these PDFs are signed';
-      text = `${which}, but with these changes you’re making a new PDF, which can’t keep those signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.`;
+      text = signed.length === 1
+        ? t('“{name}” is signed, but with these changes you’re making a new PDF, which can’t keep its signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.', { name: signed[0].name })
+        : t('Some of these PDFs are signed, but with these changes you’re making a new PDF, which can’t keep their signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.');
       warning = true;
     }
   }
@@ -364,8 +379,8 @@ function updateFieldChoice() {
   if (signEls.field.dataset.keys === keys) return;
   signEls.field.dataset.keys = keys;
   signEls.field.replaceChildren(
-    ...fields.map((f) => new Option(`The field “${f.name}”, page ${f.page + 1}`, fieldKey(f))),
-    new Option('A new stamp, where I choose', ''),
+    ...fields.map((f) => new Option(t('The field “{name}”, page {n}', { name: f.name, n: f.page + 1 }), fieldKey(f))),
+    new Option(t('A new stamp, where I choose'), ''),
   );
   signEls.field.value = fields.length ? fieldKey(fields[0]) : '';
 }
@@ -399,12 +414,13 @@ function updateStampPreview() {
   svg.setAttribute('height', Math.round(where.h * k));
   svg.innerHTML = stampSvg(layout, image?.url);
   const how =
-    where.how === 'field' ? `, in the field “${field.name}”` :
-    where.covers ? ', over another signature’s stamp' :
-    where.moved ? ', beside the signatures already there' :
-    where.how === 'saved' ? ', where you signed last time' :
-    where.how === 'default' ? ', bottom right' : '';
-  signEls.summary.textContent = `Page ${where.index + 1} of ${pages.length}${how}`;
+    where.how === 'field' ? t('in the field “{name}”', { name: field.name }) :
+    where.covers ? t('over another signature’s stamp') :
+    where.moved ? t('beside the signatures already there') :
+    where.how === 'saved' ? t('where you signed last time') :
+    where.how === 'default' ? t('bottom right') : '';
+  const page = t('Page {n} of {total}', { n: where.index + 1, total: pages.length });
+  signEls.summary.textContent = how ? t('{page}, {where}', { page, where: how }) : page;
   signEls.summary.classList.toggle('warning', Boolean(where.covers));
 }
 
@@ -442,18 +458,17 @@ function sortCertificates(list) {
 }
 
 const BADGES = { dnie: 'DNIe', card: 'Card', software: 'This PC' };
-const formatDay = (iso) => new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 
 function describeCertificate(c) {
   const now = Date.now();
   const purpose =
-    c.purpose === 'signing' ? 'For signing' :
-    c.purpose === 'authentication' ? (c.kind === 'dnie' ? 'For logging in (use the signing one for documents)' : 'For logging in') : '';
+    c.purpose === 'signing' ? t('For signing') :
+    c.purpose === 'authentication' ? (c.kind === 'dnie' ? t('For logging in (use the signing one for documents)') : t('For logging in')) : '';
   const validity =
-    now > Date.parse(c.notAfter) ? `Expired ${formatDay(c.notAfter)}` :
-    now < Date.parse(c.notBefore) ? `Valid from ${formatDay(c.notBefore)}` :
-    `Valid until ${formatDay(c.notAfter)}`;
-  return [purpose, `Issued by ${c.issuer}`, validity].filter(Boolean).join(' · ');
+    now > Date.parse(c.notAfter) ? t('Expired {date}', { date: formatDay(c.notAfter) }) :
+    now < Date.parse(c.notBefore) ? t('Valid from {date}', { date: formatDay(c.notBefore) }) :
+    t('Valid until {date}', { date: formatDay(c.notAfter) });
+  return [purpose, t('Issued by {issuer}', { issuer: c.issuer }), validity].filter(Boolean).join(' · ');
 }
 
 function renderCertificates() {
@@ -462,7 +477,7 @@ function renderCertificates() {
   if (certs.status === 'loading' || certs.status === 'unsupported' || certs.status === 'error') {
     const note = document.createElement('div');
     note.className = `cert-status${certs.status === 'loading' ? '' : ' error'}`;
-    note.textContent = certs.status === 'loading' ? 'Looking for certificates…' : certs.message;
+    note.textContent = certs.status === 'loading' ? t('Looking for certificates…') : certs.message;
     box.append(note);
     if (certs.status !== 'error') {
       syncSignControls();
@@ -471,7 +486,7 @@ function renderCertificates() {
   } else if (!certs.list.length) {
     const note = document.createElement('div');
     note.className = 'cert-status';
-    note.textContent = 'No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.';
+    note.textContent = t('No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.');
     box.append(note);
   }
 
@@ -482,8 +497,8 @@ function renderCertificates() {
     usable.find((c) => c.purpose !== 'authentication')?.id ?? usable[0]?.id ?? null;
 
   const choices = [
-    ...certs.list.map((c) => ({ value: c.id, name: c.name, badge: BADGES[c.kind], dnie: c.kind === 'dnie', detail: describeCertificate(c), disabled: !isCurrent(c) })),
-    { value: 'file', name: 'Certificate file (.pfx or .p12)', detail: 'A certificate saved as a file, such as a backup copy of yours.' },
+    ...certs.list.map((c) => ({ value: c.id, name: c.name, badge: BADGES[c.kind] && t(BADGES[c.kind]), dnie: c.kind === 'dnie', detail: describeCertificate(c), disabled: !isCurrent(c) })),
+    { value: 'file', name: t('Certificate file (.pfx or .p12)'), detail: t('A certificate saved as a file, such as a backup copy of yours.') },
   ];
   for (const choice of choices) {
     const label = document.createElement('label');
@@ -510,24 +525,24 @@ function renderCertificates() {
 /** Check the signature settings. Resolves to { signer, options }, or null after showing what's wrong. */
 async function prepareSigning(pages, saveOptions, fields = []) {
   showSignError(null);
-  if (certs.status === 'loading') return failSigning('Wait a moment: PDF Tool is still looking for certificates.');
+  if (certs.status === 'loading') return failSigning(t('Wait a moment: PDF Tool is still looking for certificates.'));
   if (certs.status === 'unsupported') return failSigning(certs.message);
   const choice = chosenCertificate();
-  if (!choice) return failSigning('Choose the certificate to sign with.');
-  if (!previewItems().length && !chosenImage()) return failSigning('Choose at least one thing for the stamp to show.');
+  if (!choice) return failSigning(t('Choose the certificate to sign with.'));
+  if (!previewItems().length && !chosenImage()) return failSigning(t('Choose at least one thing for the stamp to show.'));
   const certify = signEls.certifyRow.hidden ? 0 : Number(signEls.certify.value) || 0;
   if (certify === 1 && fields.length) {
-    return failSigning('A certification that allows no changes leaves no room for the signature fields you added for others. Choose another kind of certification, or remove the fields.');
+    return failSigning(t('A certification that allows no changes leaves no room for the signature fields you added for others. Choose another kind of certification, or remove the fields.'));
   }
   const original = unchangedSource(pages, saveOptions);
   if (original?.signatures.locked) {
-    return failSigning(`“${original.name}” was certified so that it can’t be changed, so it can’t take another signature.`);
+    return failSigning(t('“{name}” was certified so that it can’t be changed, so it can’t take another signature.', { name: original.name }));
   }
 
   let signer;
   if (choice === 'file') {
     const file = signEls.pfx.files[0];
-    if (!file) return failSigning('Choose the certificate file (.pfx or .p12).');
+    if (!file) return failSigning(t('Choose the certificate file (.pfx or .p12).'));
     signEls.ok.disabled = true;
     try {
       signer = await openCertificateFile(file, signEls.password.value);
@@ -539,11 +554,11 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   } else {
     signer = certs.list.find((c) => c.id === choice);
   }
-  if (Date.now() > Date.parse(signer.notAfter)) return failSigning(`This certificate expired on ${formatDay(signer.notAfter)}.`);
-  if (Date.now() < Date.parse(signer.notBefore)) return failSigning(`This certificate isn't valid until ${formatDay(signer.notBefore)}.`);
+  if (Date.now() > Date.parse(signer.notAfter)) return failSigning(t('This certificate expired on {date}.', { date: formatDay(signer.notAfter) }));
+  if (Date.now() < Date.parse(signer.notBefore)) return failSigning(t('This certificate isn’t valid until {date}.', { date: formatDay(signer.notBefore) }));
 
   const tsa = signEls.tsa.value.trim();
-  if (signEls.tsaOn.checked && !/^https?:\/\/\S+$/i.test(tsa)) return failSigning('Enter the address of the timestamp server, such as http://… or https://…');
+  if (signEls.tsaOn.checked && !/^https?:\/\/\S+$/i.test(tsa)) return failSigning(t('Enter the address of the timestamp server, such as http://… or https://…'));
 
   // Has the certificate been revoked? Its issuer says, online.
   let verdict;
@@ -555,9 +570,9 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   if (verdict?.revocation === 'revoked') return failSigning(verdict.detail);
   if (verdict?.revocation === 'unknown') {
     const go = await confirmDialog({
-      title: 'Couldn’t check the certificate',
-      message: `PDF Tool couldn’t confirm online that this certificate hasn’t been revoked. ${verdict.detail}\n\nSign with it anyway?`,
-      okText: 'Sign anyway',
+      title: t('Couldn’t check the certificate'),
+      message: t('PDF Tool couldn’t confirm online that this certificate hasn’t been revoked. {detail}\n\nSign with it anyway?', { detail: verdict.detail }),
+      okText: t('Sign anyway'),
     });
     if (!go) return null;
   }
@@ -570,6 +585,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
     show: stampShow(),
     reason: signEls.reason.value.trim(),
     location: signEls.location.value.trim(),
+    language: signEls.stampLang.value,
     tsa: signEls.tsaOn.checked ? tsa : '',
     ltv: signEls.ltv.checked,
     certify,
@@ -587,6 +603,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
     tsaOn: signEls.tsaOn.checked,
     tsa: tsa || DEFAULT_TSA,
     ltv: signEls.ltv.checked,
+    stampLang: signEls.stampLang.value,
   });
   return { signer, options };
 }
@@ -595,7 +612,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
 async function whileChecking(work) {
   const label = signEls.ok.querySelector('span');
   signEls.ok.disabled = true;
-  label.textContent = 'Checking the certificate…';
+  label.textContent = t('Checking the certificate…');
   try {
     return await work();
   } finally {
@@ -620,6 +637,7 @@ signEls.on.addEventListener('change', () => {
 saveForm.addEventListener('input', (e) => {
   if (e.target.name === 'save-scope') renderOthers();
   if (e.target.name === 'stamp-show') prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
+  if (e.target === signEls.stampLang) prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), stampLang: signEls.stampLang.value });
   if (signEls.on.checked && e.target.name !== 'sign-cert') syncSignControls();
 });
 signEls.list.addEventListener('change', () => {
@@ -695,13 +713,13 @@ function openPlacement(field = null) {
   if (field) {
     // A new field starts at the bottom left, where the signer's own stamp usually isn't.
     placing = { field, pages, index: pages.length - 1, spot: { w: 180, h: 56, fx: 0.06, fy: 0.97 }, items: [] };
-    placeEls.title.textContent = `Place the field “${field}”`;
-    placeEls.hint.textContent = 'Drag the box to where the other person should sign, or click the page. Drag its edges or corners to change its size.';
+    placeEls.title.textContent = t('Place the field “{name}”', { name: field });
+    placeEls.hint.textContent = t('Drag the box to where the other person should sign, or click the page. Drag its edges or corners to change its size.');
   } else {
     const where = resolvePlacement(pages);
     placing = { pages, index: where.index, spot: where, items: previewItems(), image: chosenImage() };
-    placeEls.title.textContent = 'Place the signature';
-    placeEls.hint.textContent = 'Drag the signature to where it should go, or click the page. Drag its edges or corners to change its size: the text adjusts to fit.';
+    placeEls.title.textContent = t('Place the signature');
+    placeEls.hint.textContent = t('Drag the signature to where it should go, or click the page. Drag its edges or corners to change its size: the text adjusts to fit.');
   }
   placeEls.dlg.showModal();
   showPlacementPage();
@@ -713,7 +731,7 @@ async function showPlacementPage() {
   const token = ++placeToken;
   const { pages, index } = placing;
   const page = pages[index];
-  placeEls.page.textContent = `Page ${index + 1} of ${pages.length}`;
+  placeEls.page.textContent = t('Page {n} of {total}', { n: index + 1, total: pages.length });
   placeEls.prev.disabled = index === 0;
   placeEls.next.disabled = index === pages.length - 1;
 
@@ -733,7 +751,7 @@ async function showPlacementPage() {
     placeEls.sheet.querySelector('canvas')?.remove();
     placeEls.sheet.prepend(canvas);
   } catch (err) {
-    if (token === placeToken) reportError("Couldn't show this page", err);
+    if (token === placeToken) reportError(t('Couldn’t show this page'), err);
   }
 }
 
@@ -918,9 +936,10 @@ function renderOthers() {
     ...others.map((f) => {
       const li = document.createElement('li');
       const page = pages.findIndex((p) => p.id === f.pageId);
-      li.innerHTML = '<span class="others-name"></span><span class="muted"></span><button class="icon-btn" type="button" aria-label="Remove this field" title="Remove this field"><svg class="icon"><use href="#i-x"/></svg></button>';
-      li.querySelector('.others-name').textContent = `“${f.name}”`;
-      li.querySelector('.muted').textContent = page >= 0 ? `page ${page + 1}` : 'on a page not being saved';
+      const remove = escapeHtml(t('Remove this field'));
+      li.innerHTML = `<span class="others-name"></span><span class="muted"></span><button class="icon-btn" type="button" aria-label="${remove}" title="${remove}"><svg class="icon"><use href="#i-x"/></svg></button>`;
+      li.querySelector('.others-name').textContent = t('“{name}”', { name: f.name });
+      li.querySelector('.muted').textContent = page >= 0 ? t('page {n}', { n: page + 1 }) : t('on a page not being saved');
       li.querySelector('button').addEventListener('click', () => {
         others = others.filter((o) => o !== f);
         renderOthers();
@@ -929,7 +948,9 @@ function renderOthers() {
     }),
   );
   othersEls.list.hidden = !others.length;
-  othersEls.group.querySelector('summary').textContent = others.length ? `Signature fields for others (${others.length})` : 'Signature fields for others';
+  othersEls.group.querySelector('summary').textContent = others.length
+    ? t('Signature fields for others ({n})', { n: others.length })
+    : t('Signature fields for others');
 }
 
 function showOthersError(message) {
@@ -943,9 +964,9 @@ function showOthersError(message) {
 
 function addOther() {
   showOthersError(null);
-  const name = othersEls.name.value.replace(/\s+/g, ' ').replace(/\./g, '').trim() || `Signature ${others.length + 2}`;
+  const name = othersEls.name.value.replace(/\s+/g, ' ').replace(/\./g, '').trim() || t('Signature {n}', { n: others.length + 2 });
   if (others.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
-    showOthersError(`There is already a field called “${name}”. Give each field its own name.`);
+    showOthersError(t('There is already a field called “{name}”. Give each field its own name.', { name }));
     return;
   }
   openPlacement(name);
@@ -966,10 +987,10 @@ export async function extractSelected() {
   const indices = selectedIndices();
   if (!indices.length) return;
   const label = labelForFile(describePages(indices));
-  const name = withExt(label.length <= 40 ? `${baseName()}-pages-${label}` : `${baseName()}-extract`, '.pdf');
+  const name = withExt(label.length <= 40 ? t('{name}-pages-{pages}', { name: baseName(), pages: label }) : t('{name}-extract', { name: baseName() }), '.pdf');
   let handle;
   try {
-    handle = await pickSaveLocation(name, 'PDF document', 'application/pdf', '.pdf');
+    handle = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
   } catch {
     return;
   }
@@ -984,10 +1005,10 @@ const splitForm = splitDlg.querySelector('form');
 export function openSplitDialog() {
   const total = state.pages.length;
   if (total < 2) {
-    toast('Add at least two pages to split.');
+    toast(t('Add at least two pages to split.'));
     return;
   }
-  $('#split-total').textContent = plural(total, 'page');
+  $('#split-total').textContent = tn(total, '{n} page', '{n} pages');
   $('#split-prefix').value = baseName();
   const canUseSelection = selectedIndices().some((i) => i > 0);
   const selectedRadio = splitForm.querySelector('input[name="split-mode"][value="selected"]');
@@ -1014,12 +1035,12 @@ function updateSplitPreview() {
     box.innerHTML = `<div class="summary error">${escapeHtml(plan.error)}</div>`;
     return;
   }
-  const prefix = sanitizeFileName($('#split-prefix').value, 'part');
+  const prefix = sanitizeFileName($('#split-prefix').value, t('part'));
   const shown = plan.parts.slice(0, 60);
   box.innerHTML =
-    `<div class="summary">Creates ${plural(plan.parts.length, 'file')}</div><ol>` +
-    shown.map((p) => `<li>${escapeHtml(splitFileName(prefix, p))} <span class="muted">· ${plural(p.indices.length, 'page')}</span></li>`).join('') +
-    (plan.parts.length > shown.length ? `<li class="muted">…and ${plan.parts.length - shown.length} more</li>` : '') +
+    `<div class="summary">${escapeHtml(tn(plan.parts.length, 'Creates {n} file', 'Creates {n} files'))}</div><ol>` +
+    shown.map((p) => `<li>${escapeHtml(splitFileName(prefix, p))} <span class="muted">· ${escapeHtml(tn(p.indices.length, '{n} page', '{n} pages'))}</span></li>`).join('') +
+    (plan.parts.length > shown.length ? `<li class="muted">${escapeHtml(t('…and {n} more', { n: plan.parts.length - shown.length }))}</li>` : '') +
     '</ol>';
 }
 
@@ -1043,39 +1064,43 @@ splitForm.addEventListener('submit', async (e) => {
     try {
       dir = await pickFolder();
     } catch (err) {
-      reportError("Couldn't open the folder", err);
+      reportError(t('Couldn’t open the folder'), err);
       return;
     }
   }
   splitDlg.close('ok');
-  const prefix = sanitizeFileName($('#split-prefix').value, 'part');
+  const prefix = sanitizeFileName($('#split-prefix').value, t('part'));
   const pages = state.pages.slice();
   try {
-    await withBusy('Splitting…', async (progress) => {
+    await withBusy(t('Splitting…'), async (progress) => {
       const files = [];
       for (let k = 0; k < plan.parts.length; k++) {
-        progress((k / plan.parts.length) * 0.9, `Creating file ${k + 1} of ${plan.parts.length}…`);
+        progress((k / plan.parts.length) * 0.9, t('Creating file {n} of {total}…', { n: k + 1, total: plan.parts.length }));
         const bytes = await buildPdf(plan.parts[k].indices.map((i) => pages[i]));
         files.push({ name: splitFileName(prefix, plan.parts[k]), blob: new Blob([bytes], { type: 'application/pdf' }) });
       }
       uniqueNames(files);
-      await deliverFiles(files, dir, `${prefix}_split.zip`, progress);
+      await deliverFiles(files, dir, t('{name}_split.zip', { name: prefix }), progress);
     });
-    toast(`Split into ${plural(plan.parts.length, 'file')}${dir ? ` in “${dir.name}”` : ''}`, { type: 'success' });
+    const n = plan.parts.length;
+    toast(
+      dir ? tn(n, 'Split into {n} file in “{folder}”', 'Split into {n} files in “{folder}”', { folder: dir.name }) : tn(n, 'Split into {n} file', 'Split into {n} files'),
+      { type: 'success' },
+    );
   } catch (err) {
-    reportError("Couldn't split the PDF", err);
+    reportError(t('Couldn’t split the PDF'), err);
   }
 });
 
 /** Write several files into a folder, or download them (as a ZIP when there's more than one). */
 async function deliverFiles(files, dir, zipName, progress) {
   if (dir) {
-    progress(0.9, 'Saving files…');
+    progress(0.9, t('Saving files…'));
     await writeFilesToFolder(dir, files, (f) => progress(0.9 + f * 0.1));
   } else if (files.length === 1) {
     downloadBlob(files[0].blob, files[0].name);
   } else {
-    progress(0.9, 'Packing ZIP file…');
+    progress(0.9, t('Packing the ZIP file…'));
     downloadBlob(await zipFiles(files, (f) => progress(0.9 + f * 0.1)), zipName);
   }
 }
@@ -1113,9 +1138,9 @@ imgForm.addEventListener('submit', async (e) => {
   const settings = { format: $('#img-format').value, dpi: $('#img-dpi').value, quality: Number($('#img-quality').value) };
   prefs.set('images', settings);
   const ext = settings.format === 'jpeg' ? '.jpg' : '.png';
-  const prefix = sanitizeFileName($('#img-prefix').value, 'page');
+  const prefix = sanitizeFileName($('#img-prefix').value, t('page'));
   const digits = String(state.pages.length).length;
-  const names = indices.map((i) => `${prefix}_page-${String(i + 1).padStart(digits, '0')}${ext}`);
+  const names = indices.map((i) => sanitizeFileName(t('{name}_page-{n}', { name: prefix, n: String(i + 1).padStart(digits, '0') })) + ext);
 
   // Ask where to save before the (possibly slow) rendering, while the click still counts.
   let handle = null;
@@ -1123,31 +1148,31 @@ imgForm.addEventListener('submit', async (e) => {
   try {
     if (indices.length === 1) {
       const mime = settings.format === 'jpeg' ? 'image/jpeg' : 'image/png';
-      handle = await pickSaveLocation(names[0], `${ext.slice(1).toUpperCase()} image`, mime, ext);
+      handle = await pickSaveLocation(names[0], t('{format} image', { format: ext.slice(1).toUpperCase() }), mime, ext);
     } else if (imgForm.elements['img-out'].value === 'folder') {
       dir = await pickFolder();
     }
   } catch (err) {
-    reportError("Couldn't open the save location", err);
+    reportError(t('Couldn’t open the save location'), err);
     return;
   }
   imgDlg.close('ok');
   const pages = indices.map((i) => state.pages[i]);
   try {
-    await withBusy('Rendering pages…', async (progress) => {
+    await withBusy(t('Rendering pages…'), async (progress) => {
       const blobs = await renderImages(pages, {
         format: settings.format,
         dpi: Number(settings.dpi),
         quality: settings.quality / 100,
-        onProgress: (f) => progress(f * 0.9, `Rendering page ${Math.min(pages.length, Math.floor(f * pages.length) + 1)} of ${pages.length}…`),
+        onProgress: (f) => progress(f * 0.9, t('Rendering page {n} of {total}…', { n: Math.min(pages.length, Math.floor(f * pages.length) + 1), total: pages.length })),
       });
       const files = blobs.map((blob, k) => ({ name: names[k], blob }));
       if (handle) await writeToHandle(handle, files[0].blob);
-      else await deliverFiles(files, dir, `${prefix}_images.zip`, progress);
+      else await deliverFiles(files, dir, t('{name}_images.zip', { name: prefix }), progress);
     });
-    toast(`Saved ${plural(pages.length, 'image')}`, { type: 'success' });
+    toast(tn(pages.length, 'Saved {n} image', 'Saved {n} images'), { type: 'success' });
   } catch (err) {
-    reportError("Couldn't save the images", err);
+    reportError(t('Couldn’t save the images'), err);
   }
 });
 
@@ -1174,11 +1199,13 @@ export function openPreview(id) {
 }
 
 function describePage(page) {
-  const turned = page.rotation ? ` · rotated ${page.rotation}°` : '';
-  if (page.type === 'blank') return `Blank page${turned}`;
+  const turned = page.rotation ? t('rotated {deg}°', { deg: page.rotation }) : '';
   const src = state.sources.get(page.sourceId);
-  if (page.type === 'image') return `${src.name} (image)${turned}`;
-  return `${src.name} · page ${page.index + 1} of ${src.pageCount}${turned}`;
+  const what =
+    page.type === 'blank' ? t('Blank page') :
+    page.type === 'image' ? t('{name} (image)', { name: src.name }) :
+    t('{name} · page {n} of {total}', { name: src.name, n: page.index + 1, total: src.pageCount });
+  return [what, turned].filter(Boolean).join(' · ');
 }
 
 async function renderPreview() {
@@ -1188,7 +1215,7 @@ async function renderPreview() {
     return;
   }
   const page = state.pages[i];
-  pv.title.textContent = `Page ${i + 1} of ${state.pages.length}`;
+  pv.title.textContent = t('Page {n} of {total}', { n: i + 1, total: state.pages.length });
   pv.sub.textContent = describePage(page);
   pv.prev.disabled = i === 0;
   pv.next.disabled = i === state.pages.length - 1;
@@ -1205,7 +1232,7 @@ async function renderPreview() {
     canvas.style.height = `${canvas.height / dpr}px`;
     pv.wrap.replaceChildren(canvas);
   } catch (err) {
-    if (token === previewToken) reportError("Couldn't show this page", err);
+    if (token === previewToken) reportError(t('Couldn’t show this page'), err);
   }
 }
 

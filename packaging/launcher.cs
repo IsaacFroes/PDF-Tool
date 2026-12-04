@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -71,7 +72,7 @@ static class Launcher
         }
         catch (Exception ex)
         {
-            MessageBox.Show("PDF Tool couldn't start.\n\n" + ex.Message, "PDF Tool", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(Lang.T("PDF Tool couldn't start.\n\n{0}", ex.Message), "PDF Tool", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -90,7 +91,7 @@ static class Launcher
 
         appRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app"));
         if (!File.Exists(Path.Combine(appRoot, "index.html")))
-            throw new FileNotFoundException("The \"app\" folder next to PDF Tool.exe is missing. Reinstall PDF Tool, or unzip the whole folder before running it.");
+            throw new FileNotFoundException(Lang.T("The \"app\" folder next to PDF Tool.exe is missing. Reinstall PDF Tool, or unzip the whole folder before running it."));
 
         bool first;
         using (var mutex = new Mutex(true, @"Local\PDFTool.Launcher", out first))
@@ -99,7 +100,7 @@ static class Launcher
             {
                 // PDF Tool is already running (possibly on another port): open another window.
                 string running = WaitForRunningUrl();
-                if (running == null) throw new Exception("Another copy of PDF Tool is starting but isn't responding. Try again in a moment.");
+                if (running == null) throw new Exception(Lang.T("Another copy of PDF Tool is starting but isn't responding. Try again in a moment."));
                 OpenWindow(running, open);
                 return 0;
             }
@@ -529,4 +530,39 @@ static class Launcher
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+}
+
+/// <summary>
+/// The language of this program's texts: Spanish or Portuguese when Windows uses
+/// one of them (or /lang= says so), English otherwise. Texts are looked up by
+/// their English wording; {0}, {1}… are filled in from args.
+/// </summary>
+static class Lang
+{
+    static string code = Pick(CultureInfo.CurrentUICulture.Name);
+
+    /// <summary>"es", "pt" or null (English) for a language tag such as es-ES or pt-BR.</summary>
+    public static string Pick(string tag)
+    {
+        string l = (tag ?? "").ToLowerInvariant();
+        return l.StartsWith("es") ? "es" : l.StartsWith("pt") ? "pt" : null;
+    }
+
+    public static void Use(string tag) { code = Pick(tag); }
+
+    public static string T(string english, params object[] args)
+    {
+        string[] found;
+        string text = english;
+        if (code != null && Texts.TryGetValue(english, out found)) text = code == "es" ? found[0] : found[1];
+        return args.Length == 0 ? text : string.Format(CultureInfo.InvariantCulture, text, args);
+    }
+
+    /// <summary>Texts by their English wording: { Spanish (Spain), Portuguese (Brazil) }.</summary>
+    static readonly Dictionary<string, string[]> Texts = new Dictionary<string, string[]>
+    {
+        { "PDF Tool couldn't start.\n\n{0}", new[] { "PDF Tool no se pudo iniciar.\n\n{0}", "Não foi possível iniciar o PDF Tool.\n\n{0}" } },
+        { "The \"app\" folder next to PDF Tool.exe is missing. Reinstall PDF Tool, or unzip the whole folder before running it.", new[] { "Falta la carpeta «app» junto a PDF Tool.exe. Vuelve a instalar PDF Tool o descomprime la carpeta completa antes de ejecutarlo.", "A pasta “app” ao lado do PDF Tool.exe está faltando. Reinstale o PDF Tool ou descompacte a pasta inteira antes de executá-lo." } },
+        { "Another copy of PDF Tool is starting but isn't responding. Try again in a moment.", new[] { "Otra copia de PDF Tool se está iniciando pero no responde. Vuelve a intentarlo en un momento.", "Outra cópia do PDF Tool está iniciando, mas não responde. Tente novamente em instantes." } },
+    };
 }

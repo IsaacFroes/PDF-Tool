@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -69,6 +70,7 @@ static class Setup
             else if (a.StartsWith("/dir=")) dir = arg.Substring(5).Trim('"');
             else if (a.StartsWith("/screenshot=")) screenshot = arg.Substring(12).Trim('"'); // used by build checks
             else if (a == "/offscreen") offscreen = true; // used by build checks
+            else if (a.StartsWith("/lang=")) Lang.Use(a.Substring(6)); // es, pt-BR or en instead of Windows' language
         }
 
         try
@@ -94,7 +96,7 @@ static class Setup
         }
         catch (Exception ex)
         {
-            if (!quiet) MessageBox.Show(ex.Message, AppName + " Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!quiet) MessageBox.Show(ex.Message, Lang.T("{0} Setup", AppName), MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -104,7 +106,7 @@ static class Setup
     public static void Install(string dir, bool desktopShortcut, Action<int, string> progress)
     {
         dir = Normalize(dir);
-        Report(progress, 2, "Closing PDF Tool if it's open…");
+        Report(progress, 2, Lang.T("Closing PDF Tool if it's open\u2026"));
         StopRunning(dir);
         Directory.CreateDirectory(dir);
 
@@ -120,7 +122,7 @@ static class Setup
             foreach (ZipArchiveEntry entry in zip.Entries)
             {
                 string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
-                if (!IsInside(target, dir)) throw new InvalidDataException("Unexpected file in setup data: " + entry.FullName);
+                if (!IsInside(target, dir)) throw new InvalidDataException(Lang.T("Unexpected file in setup data: {0}", entry.FullName));
                 if (entry.Name.Length == 0)
                 {
                     Directory.CreateDirectory(target);
@@ -133,19 +135,19 @@ static class Setup
                     bytes += entry.Length;
                 }
                 done++;
-                Report(progress, 5 + done * 85 / zip.Entries.Count, "Copying files…");
+                Report(progress, 5 + done * 85 / zip.Entries.Count, Lang.T("Copying files\u2026"));
             }
         }
         installed.Add(ManifestName);
         File.WriteAllLines(Path.Combine(dir, ManifestName), installed.ToArray());
 
-        Report(progress, 92, "Creating shortcuts…");
+        Report(progress, 92, Lang.T("Creating shortcuts\u2026"));
         string exe = Path.Combine(dir, ExeName);
         CreateShortcut(StartMenuShortcut, exe, dir);
         if (desktopShortcut) CreateShortcut(DesktopShortcut, exe, dir);
         else DeleteShortcutIfOurs(DesktopShortcut, dir);
 
-        Report(progress, 96, "Adding PDF Tool to Settings > Apps…");
+        Report(progress, 96, Lang.T("Adding PDF Tool to Settings > Apps\u2026"));
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
             string uninstaller = Path.Combine(dir, UninstallerName);
@@ -161,7 +163,7 @@ static class Setup
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         }
-        Report(progress, 100, "Done");
+        Report(progress, 100, Lang.T("Done"));
     }
 
     public static void Launch(string dir)
@@ -184,14 +186,14 @@ static class Setup
         string dir = Normalize(AppDomain.CurrentDomain.BaseDirectory);
         if (!File.Exists(Path.Combine(dir, ManifestName)))
         {
-            if (!quiet) MessageBox.Show("PDF Tool isn't installed in this folder.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!quiet) MessageBox.Show(Lang.T("PDF Tool isn't installed in this folder."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
         if (!quiet)
         {
-            string question = "Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.";
-            if (IsRunning(dir)) question += " PDF Tool is open and will be closed; unsaved changes in it will be lost.";
-            if (MessageBox.Show(question, "Uninstall " + AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
+            string question = Lang.T("Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.");
+            if (IsRunning(dir)) question += " " + Lang.T("PDF Tool is open and will be closed; unsaved changes in it will be lost.");
+            if (MessageBox.Show(question, Lang.T("Uninstall {0}", AppName), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
         }
 
         StopRunning(dir);
@@ -212,7 +214,7 @@ static class Setup
         cleanup.WorkingDirectory = Path.GetTempPath();
         Process.Start(cleanup);
 
-        if (!quiet) MessageBox.Show("PDF Tool has been removed.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        if (!quiet) MessageBox.Show(Lang.T("PDF Tool has been removed."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
@@ -320,7 +322,7 @@ static class Setup
     static Stream OpenResource(string name)
     {
         Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
-        if (s == null) throw new InvalidDataException("Setup data is missing (" + name + "). The download may be damaged.");
+        if (s == null) throw new InvalidDataException(Lang.T("Setup data is missing ({0}). The download may be damaged.", name));
         return s;
     }
 
@@ -349,7 +351,7 @@ static class Setup
         {
             link.SetPath(target);
             link.SetWorkingDirectory(workingDir);
-            link.SetDescription("Merge, split, reorder and rotate PDF pages");
+            link.SetDescription(Lang.T("Merge, split, reorder and rotate PDF pages"));
             link.SetIconLocation(target, 0);
             Directory.CreateDirectory(Path.GetDirectoryName(linkPath));
             ((IPersistFile)link).Save(linkPath, true);
@@ -431,7 +433,7 @@ sealed class SetupForm : Form
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9F);
-        Text = Setup.AppName + " Setup";
+        Text = Lang.T("{0} Setup", Setup.AppName);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -444,9 +446,9 @@ sealed class SetupForm : Form
         var title = new Label { Text = Setup.AppName, Font = new Font("Segoe UI Semibold", 15F), AutoSize = true, Location = new Point(92, 18) };
         var subtitle = new Label
         {
-            Text = previous == null ? "Version " + BuildInfo.Version
-                : previous == BuildInfo.Version ? string.Format("Version {0} is already installed and will be reinstalled", previous)
-                : string.Format("Update from version {0} to {1}", previous, BuildInfo.Version),
+            Text = previous == null ? Lang.T("Version {0}", BuildInfo.Version)
+                : previous == BuildInfo.Version ? Lang.T("Version {0} is already installed and will be reinstalled", previous)
+                : Lang.T("Update from version {0} to {1}", previous, BuildInfo.Version),
             ForeColor = SystemColors.GrayText,
             AutoSize = true,
             Location = new Point(94, 50),
@@ -455,20 +457,20 @@ sealed class SetupForm : Form
 
         var intro = new Label
         {
-            Text = "Merge, split, reorder and rotate PDF pages. PDF Tool is installed for your Windows account only, needs no administrator rights, and never uploads your files.",
-            Bounds = new Rectangle(26, 110, 490, 40),
+            Text = Lang.T("Merge, split, reorder and rotate PDF pages. PDF Tool is installed for your Windows account only, needs no administrator rights, and never uploads your files."),
+            Bounds = new Rectangle(26, 106, 490, 52), // room for three lines: translations run longer
         };
-        var folderLabel = new Label { Text = "Install to", AutoSize = true, Location = new Point(26, 162) };
+        var folderLabel = new Label { Text = Lang.T("Install to"), AutoSize = true, Location = new Point(26, 162) };
         folder.Text = dir;
         folder.Bounds = new Rectangle(28, 184, 390, 25);
-        browse.Text = "Browse…";
+        browse.Text = Lang.T("Browse\u2026");
         browse.Bounds = new Rectangle(426, 182, 90, 28);
         browse.Click += OnBrowse;
-        desktop.Text = "Create a desktop shortcut";
+        desktop.Text = Lang.T("Create a desktop shortcut");
         desktop.Checked = true;
         desktop.AutoSize = true;
         desktop.Location = new Point(28, 222);
-        launch.Text = "Open PDF Tool when setup finishes";
+        launch.Text = Lang.T("Open PDF Tool when setup finishes");
         launch.Checked = true;
         launch.AutoSize = true;
         launch.Location = new Point(28, 248);
@@ -478,10 +480,10 @@ sealed class SetupForm : Form
         status.ForeColor = SystemColors.GrayText;
 
         var footer = new Panel { BackColor = SystemColors.Control, Bounds = new Rectangle(0, 324, 540, 48) };
-        install.Text = previous == null ? "Install" : previous == BuildInfo.Version ? "Reinstall" : "Update";
+        install.Text = Lang.T(previous == null ? "Install" : previous == BuildInfo.Version ? "Reinstall" : "Update");
         install.Bounds = new Rectangle(330, 10, 94, 28);
         install.Click += OnInstall;
-        cancel.Text = "Cancel";
+        cancel.Text = Lang.T("Cancel");
         cancel.Bounds = new Rectangle(432, 10, 94, 28);
         cancel.Click += (s, e) => Close();
         footer.Controls.AddRange(new Control[] { install, cancel });
@@ -510,7 +512,7 @@ sealed class SetupForm : Form
     {
         using (var dialog = new FolderBrowserDialog())
         {
-            dialog.Description = "Choose where to install PDF Tool. A \"PDF Tool\" folder is created inside the folder you pick.";
+            dialog.Description = Lang.T("Choose where to install PDF Tool. A \"PDF Tool\" folder is created inside the folder you pick.");
             dialog.ShowNewFolderButton = true;
             if (dialog.ShowDialog(this) != DialogResult.OK) return;
             string chosen = dialog.SelectedPath;
@@ -536,11 +538,11 @@ sealed class SetupForm : Form
         }
         catch (Exception)
         {
-            MessageBox.Show(this, "That folder name isn't valid.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, Lang.T("That folder name isn't valid."), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         if (Setup.IsRunning(dir) &&
-            MessageBox.Show(this, "PDF Tool is open. Setup needs to close it, and unsaved changes in its window will be lost.\n\nClose PDF Tool and continue?",
+            MessageBox.Show(this, Lang.T("PDF Tool is open. Setup needs to close it, and unsaved changes in its window will be lost.\n\nClose PDF Tool and continue?"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             return;
 
@@ -582,15 +584,15 @@ sealed class SetupForm : Form
         if (error != null)
         {
             status.Text = "";
-            MessageBox.Show(this, "Setup couldn't finish:\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, Lang.T("Setup couldn't finish:\n\n{0}", error.Message), Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
         finished = true;
         Succeeded = true;
         installedTo = dir;
         status.ForeColor = SystemColors.ControlText;
-        status.Text = "PDF Tool is installed. You'll find it in the Start menu.";
-        install.Text = "Finish";
+        status.Text = Lang.T("PDF Tool is installed. You'll find it in the Start menu.");
+        install.Text = Lang.T("Finish");
         cancel.Visible = false;
         browse.Enabled = folder.Enabled = desktop.Enabled = false;
         install.Focus();
@@ -618,4 +620,68 @@ sealed class SetupForm : Form
         }
         Close();
     }
+}
+
+/// <summary>
+/// The language of this program's texts: Spanish or Portuguese when Windows uses
+/// one of them (or /lang= says so), English otherwise. Texts are looked up by
+/// their English wording; {0}, {1}… are filled in from args.
+/// </summary>
+static class Lang
+{
+    static string code = Pick(CultureInfo.CurrentUICulture.Name);
+
+    /// <summary>"es", "pt" or null (English) for a language tag such as es-ES or pt-BR.</summary>
+    public static string Pick(string tag)
+    {
+        string l = (tag ?? "").ToLowerInvariant();
+        return l.StartsWith("es") ? "es" : l.StartsWith("pt") ? "pt" : null;
+    }
+
+    public static void Use(string tag) { code = Pick(tag); }
+
+    public static string T(string english, params object[] args)
+    {
+        string[] found;
+        string text = english;
+        if (code != null && Texts.TryGetValue(english, out found)) text = code == "es" ? found[0] : found[1];
+        return args.Length == 0 ? text : string.Format(CultureInfo.InvariantCulture, text, args);
+    }
+
+    /// <summary>Texts by their English wording: { Spanish (Spain), Portuguese (Brazil) }.</summary>
+    static readonly Dictionary<string, string[]> Texts = new Dictionary<string, string[]>
+    {
+        { "{0} Setup", new[] { "Instalación de {0}", "Instalação do {0}" } },
+        { "Closing PDF Tool if it's open\u2026", new[] { "Cerrando PDF Tool si está abierto\u2026", "Fechando o PDF Tool, se estiver aberto\u2026" } },
+        { "Unexpected file in setup data: {0}", new[] { "Archivo inesperado en los datos de instalación: {0}", "Arquivo inesperado nos dados de instalação: {0}" } },
+        { "Copying files\u2026", new[] { "Copiando archivos\u2026", "Copiando arquivos\u2026" } },
+        { "Creating shortcuts\u2026", new[] { "Creando accesos directos\u2026", "Criando atalhos\u2026" } },
+        { "Adding PDF Tool to Settings > Apps\u2026", new[] { "Añadiendo PDF Tool a Configuración > Aplicaciones\u2026", "Adicionando o PDF Tool a Configurações > Aplicativos\u2026" } },
+        { "Done", new[] { "Listo", "Pronto" } },
+        { "PDF Tool isn't installed in this folder.", new[] { "PDF Tool no está instalado en esta carpeta.", "O PDF Tool não está instalado nesta pasta." } },
+        { "Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.", new[] { "¿Quitar PDF Tool de este equipo?\n\nTus archivos PDF no se verán afectados.", "Remover o PDF Tool deste computador?\n\nSeus arquivos PDF não serão afetados." } },
+        { "PDF Tool is open and will be closed; unsaved changes in it will be lost.", new[] { "PDF Tool está abierto y se cerrará; se perderán los cambios que no hayas guardado.", "O PDF Tool está aberto e será fechado; as alterações não salvas serão perdidas." } },
+        { "Uninstall {0}", new[] { "Desinstalar {0}", "Desinstalar o {0}" } },
+        { "PDF Tool has been removed.", new[] { "Se ha quitado PDF Tool.", "O PDF Tool foi removido." } },
+        { "Setup data is missing ({0}). The download may be damaged.", new[] { "Faltan datos de instalación ({0}). Puede que la descarga esté dañada.", "Faltam dados de instalação ({0}). O download pode estar danificado." } },
+        { "Merge, split, reorder and rotate PDF pages", new[] { "Une, divide, reordena y gira páginas de PDF", "Junte, divida, reordene e gire páginas de PDF" } },
+        { "Version {0}", new[] { "Versión {0}", "Versão {0}" } },
+        { "Version {0} is already installed and will be reinstalled", new[] { "La versión {0} ya está instalada y se volverá a instalar", "A versão {0} já está instalada e será reinstalada" } },
+        { "Update from version {0} to {1}", new[] { "Actualizar de la versión {0} a la {1}", "Atualizar da versão {0} para a {1}" } },
+        { "Merge, split, reorder and rotate PDF pages. PDF Tool is installed for your Windows account only, needs no administrator rights, and never uploads your files.", new[] { "Une, divide, reordena y gira páginas de PDF. PDF Tool se instala solo para tu cuenta de Windows, no necesita permisos de administrador y nunca sube tus archivos.", "Junte, divida, reordene e gire páginas de PDF. O PDF Tool é instalado só para a sua conta do Windows, não precisa de permissões de administrador e nunca envia seus arquivos." } },
+        { "Install to", new[] { "Instalar en", "Instalar em" } },
+        { "Browse\u2026", new[] { "Examinar\u2026", "Procurar\u2026" } },
+        { "Create a desktop shortcut", new[] { "Crear un acceso directo en el escritorio", "Criar um atalho na área de trabalho" } },
+        { "Open PDF Tool when setup finishes", new[] { "Abrir PDF Tool al terminar la instalación", "Abrir o PDF Tool ao concluir a instalação" } },
+        { "Install", new[] { "Instalar", "Instalar" } },
+        { "Reinstall", new[] { "Reinstalar", "Reinstalar" } },
+        { "Update", new[] { "Actualizar", "Atualizar" } },
+        { "Cancel", new[] { "Cancelar", "Cancelar" } },
+        { "Choose where to install PDF Tool. A \"PDF Tool\" folder is created inside the folder you pick.", new[] { "Elige dónde instalar PDF Tool. Se creará una carpeta «PDF Tool» dentro de la que elijas.", "Escolha onde instalar o PDF Tool. Uma pasta “PDF Tool” será criada dentro da pasta escolhida." } },
+        { "That folder name isn't valid.", new[] { "Ese nombre de carpeta no es válido.", "Esse nome de pasta não é válido." } },
+        { "PDF Tool is open. Setup needs to close it, and unsaved changes in its window will be lost.\n\nClose PDF Tool and continue?", new[] { "PDF Tool está abierto. La instalación tiene que cerrarlo y se perderán los cambios no guardados de su ventana.\n\n¿Cerrar PDF Tool y continuar?", "O PDF Tool está aberto. A instalação precisa fechá-lo, e as alterações não salvas na janela dele serão perdidas.\n\nFechar o PDF Tool e continuar?" } },
+        { "Setup couldn't finish:\n\n{0}", new[] { "No se pudo completar la instalación:\n\n{0}", "Não foi possível concluir a instalação:\n\n{0}" } },
+        { "PDF Tool is installed. You'll find it in the Start menu.", new[] { "PDF Tool está instalado. Lo encontrarás en el menú Inicio.", "O PDF Tool está instalado. Você o encontra no menu Iniciar." } },
+        { "Finish", new[] { "Finalizar", "Concluir" } },
+    };
 }

@@ -5,7 +5,8 @@ import Sortable from '../vendor/sortable.esm.js';
 import { state, setSelection, indexOfPage } from './store.js';
 import { reorder } from './actions.js';
 import { requestThumb, thumbKey, cachedThumb } from './render.js';
-import { icon, clamp, stripExt } from './util.js';
+import { t } from './i18n.js';
+import { icon, clamp, stripExt, escapeHtml } from './util.js';
 
 const cards = new Map(); // page id -> card element
 let grid;
@@ -124,17 +125,25 @@ function rectsOfVisibleCards() {
   return rects;
 }
 
+const CARD_TEXT = {
+  select: escapeHtml(t('Select page')),
+  left: escapeHtml(t('Rotate left')),
+  right: escapeHtml(t('Rotate right')),
+  preview: escapeHtml(t('Preview')),
+  delete: escapeHtml(t('Delete')),
+};
+
 function createCard() {
   const el = document.createElement('div');
   el.className = 'card';
   el.setAttribute('role', 'option');
   el.innerHTML = `
-    <button type="button" class="check" tabindex="-1" aria-label="Select page">${icon('check')}</button>
+    <button type="button" class="check" tabindex="-1" aria-label="${CARD_TEXT.select}">${icon('check')}</button>
     <div class="actions">
-      <button type="button" data-act="rotate-left" tabindex="-1" title="Rotate left">${icon('rotate-ccw')}</button>
-      <button type="button" data-act="rotate-right" tabindex="-1" title="Rotate right">${icon('rotate-cw')}</button>
-      <button type="button" data-act="preview" tabindex="-1" title="Preview">${icon('expand')}</button>
-      <button type="button" data-act="delete" tabindex="-1" title="Delete">${icon('trash')}</button>
+      <button type="button" data-act="rotate-left" tabindex="-1" title="${CARD_TEXT.left}">${icon('rotate-ccw')}</button>
+      <button type="button" data-act="rotate-right" tabindex="-1" title="${CARD_TEXT.right}">${icon('rotate-cw')}</button>
+      <button type="button" data-act="preview" tabindex="-1" title="${CARD_TEXT.preview}">${icon('expand')}</button>
+      <button type="button" data-act="delete" tabindex="-1" title="${CARD_TEXT.delete}">${icon('trash')}</button>
     </div>
     <div class="thumb"><div class="sheet"><img alt="" draggable="false"></div></div>
     <div class="meta"><span class="num"></span><span class="src"><span></span></span></div>`;
@@ -152,7 +161,7 @@ function updateCard(el, page, i) {
   if (c.num !== i + 1) {
     c.num = i + 1;
     el.querySelector('.num').textContent = c.num;
-    el.setAttribute('aria-label', `Page ${c.num}`);
+    el.setAttribute('aria-label', t('Page {n}', { n: c.num }));
   }
   const selected = state.selection.has(page.id);
   if (c.selected !== selected) {
@@ -196,19 +205,20 @@ function setLabel(el, page) {
   const text = src.firstElementChild;
   el.classList.toggle('blank', page.type === 'blank');
   if (page.type === 'blank') {
-    text.textContent = 'Blank page';
+    text.textContent = t('Blank page');
     src.style.removeProperty('--c');
-    src.title = 'Blank page';
+    src.title = t('Blank page');
     return;
   }
   const source = state.sources.get(page.sourceId);
   const name = stripExt(source.name);
   if (page.type === 'pdf') {
-    text.textContent = source.pageCount > 1 ? `${name} · p${page.index + 1}` : name;
-    src.title = `${source.name}, page ${page.index + 1} of ${source.pageCount}${source.raster ? ' (converted to an image)' : ''}`;
+    text.textContent = source.pageCount > 1 ? t('{name} · p{n}', { name, n: page.index + 1 }) : name;
+    const params = { name: source.name, n: page.index + 1, total: source.pageCount };
+    src.title = source.raster ? t('{name}, page {n} of {total} (converted to an image)', params) : t('{name}, page {n} of {total}', params);
   } else {
     text.textContent = name;
-    src.title = `${source.name} (image)`;
+    src.title = t('{name} (image)', { name: source.name });
   }
   src.style.setProperty('--c', source.color);
 }

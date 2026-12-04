@@ -1,4 +1,5 @@
-import { $, $$, plural, prefs, clamp } from './util.js';
+import { t, tn, keys, lang, LANGUAGES, languageSetting, setLanguageSetting, systemLanguage } from './i18n.js';
+import { $, $$, prefs, clamp, escapeHtml } from './util.js';
 import { state, subscribe, notify, undo, redo, canUndo, canRedo, indexOfPage, setSelection } from './store.js';
 import * as actions from './actions.js';
 import { initGrid, renderGrid, navigate, scrollToPage, dropTargetAt, showDropMarker, clearDropMarker } from './grid.js';
@@ -36,7 +37,8 @@ async function addFiles(fileList, index) {
   const files = [...fileList].sort(byName);
   if (!files.length) return;
   const failed = [];
-  const pages = await withBusy(files.length === 1 ? `Opening ${files[0].name}…` : `Opening ${files.length} files…`, (progress) =>
+  const opening = files.length === 1 ? t('Opening {name}…', { name: files[0].name }) : t('Opening {n} files…', { n: files.length });
+  const pages = await withBusy(opening, (progress) =>
     loadFiles(files, {
       imageLayout: imageLayoutSetting(),
       onProgress: progress,
@@ -52,15 +54,22 @@ async function addFiles(fileList, index) {
   actions.insertPages(pages, at);
   scrollToPage(pages[0].id, 'smooth');
   const added = files.length - failed.length;
-  const where = at < state.pages.length - pages.length ? ` at page ${at + 1}` : '';
-  toast(`Added ${plural(pages.length, 'page')}${added > 1 ? ` from ${added} files` : ''}${where}`, { type: 'success' });
+  const n = pages.length;
+  const params = { files: added, at: at + 1 };
+  const inside = at < state.pages.length - pages.length;
+  const message =
+    added > 1 && inside ? tn(n, 'Added {n} page from {files} files at page {at}', 'Added {n} pages from {files} files at page {at}', params) :
+    added > 1 ? tn(n, 'Added {n} page from {files} files', 'Added {n} pages from {files} files', params) :
+    inside ? tn(n, 'Added {n} page at page {at}', 'Added {n} pages at page {at}', params) :
+    tn(n, 'Added {n} page', 'Added {n} pages');
+  toast(message, { type: 'success' });
 }
 
 // ---- Commands on the selection ----
 
 function deletePages(ids) {
   const n = actions.remove(ids);
-  if (n) toast(`Deleted ${plural(n, 'page')}`, { action: { label: 'Undo', run: undo } });
+  if (n) toast(tn(n, 'Deleted {n} page', 'Deleted {n} pages'), { action: { label: t('Undo'), run: undo } });
 }
 
 function revealSelection() {
@@ -79,14 +88,16 @@ async function moveToPrompt() {
   const max = state.pages.length - count + 1;
   const first = state.pages.findIndex((p) => state.selection.has(p.id));
   const value = await promptDialog({
-    title: `Move ${plural(count, 'page')}`,
-    message: `Which page number should ${count === 1 ? 'it' : 'the first selected page'} become? (1–${max})`,
-    okText: 'Move',
+    title: tn(count, 'Move {n} page', 'Move {n} pages'),
+    message: count === 1
+      ? t('Which page number should it become? (1–{max})', { max })
+      : t('Which page number should the first selected page become? (1–{max})', { max }),
+    okText: t('Move'),
     input: {
       type: 'number',
       inputMode: 'numeric',
       value: String(first + 1),
-      validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= max ? null : `Enter a whole number from 1 to ${max}.`),
+      validate: (v) => (Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= max ? null : t('Enter a whole number from 1 to {max}.', { max })),
     },
   });
   if (value !== null) moveSelection(Number(value));
@@ -129,14 +140,14 @@ $('#btn-sidebar').addEventListener('click', () => document.body.classList.toggle
 $('#scrim').addEventListener('click', () => document.body.classList.remove('sidebar-open'));
 $('#btn-clear').addEventListener('click', async () => {
   const ok = await confirmDialog({
-    title: 'Clear all pages?',
-    message: 'This removes every page from the workspace. You can undo it with Ctrl+Z.',
-    okText: 'Clear all',
+    title: t('Clear all pages?'),
+    message: t('This removes every page from the workspace. You can undo it with Ctrl+Z.'),
+    okText: t('Clear all'),
     danger: true,
   });
   if (ok) {
     actions.clearAll();
-    toast('Cleared all pages', { action: { label: 'Undo', run: undo } });
+    toast(t('Cleared all pages'), { action: { label: t('Undo'), run: undo } });
   }
 });
 
@@ -162,7 +173,7 @@ syncLayoutFields();
 
 $('#btn-apply-layout').addEventListener('click', () => {
   const n = actions.setImageLayout(imageLayoutSetting());
-  if (n) toast(`Updated ${plural(n, 'image page')}`, { type: 'success' });
+  if (n) toast(tn(n, 'Updated {n} image page', 'Updated {n} image pages'), { type: 'success' });
 });
 
 // Thumbnail size, also adjustable with Ctrl + mouse wheel over the pages.
@@ -185,6 +196,37 @@ workspace.addEventListener(
   { passive: false },
 );
 
+// ---- Language ----
+
+const languageSelect = $('#lang-select');
+const languageName = (code) => LANGUAGES.find((l) => l.code === code).short;
+languageSelect.replaceChildren(
+  new Option(t('Automatic ({language})', { language: languageName(systemLanguage()) }), 'auto'),
+  ...LANGUAGES.map((l) => new Option(l.name, l.code)),
+);
+languageSelect.value = languageSetting();
+languageSelect.addEventListener('change', async () => {
+  const value = languageSelect.value;
+  if ((value === 'auto' ? systemLanguage() : value) === lang) {
+    setLanguageSetting(value);
+    return;
+  }
+  if (state.pages.length) {
+    const ok = await confirmDialog({
+      title: t('Change the language?'),
+      message: t('PDF Tool starts again in the new language, and the pages you’ve added are closed. If you need them, save your work first.'),
+      okText: t('Change and start again'),
+    });
+    if (!ok) {
+      languageSelect.value = languageSetting();
+      return;
+    }
+  }
+  setLanguageSetting(value);
+  state.dirty = false;
+  location.reload();
+});
+
 // ---- Keeping the chrome in sync ----
 
 let fileListKey = '';
@@ -204,19 +246,20 @@ function renderFileList() {
     const li = document.createElement('li');
     li.className = 'file-item';
     li.style.setProperty('--c', src.color);
-    li.title = `${src.name}\nClick to select its pages`;
+    li.title = `${src.name}\n${t('Click to select its pages')}`;
     const signed = (src.signatures?.count ?? 0) + (src.signatures?.timestamps ?? 0);
     li.innerHTML = `<span class="swatch"></span><div style="min-width:0"><div class="name"></div><div class="sub"></div>${
-      signed ? '<button type="button" class="sig-badge" title="Check its signatures"><svg class="icon"><use href="#i-shield"/></svg><span></span></button>' : ''}</div>
-      <button type="button" class="icon-btn" aria-label="Remove this file's pages" title="Remove this file's pages"><svg class="icon"><use href="#i-x"/></svg></button>`;
+      signed ? `<button type="button" class="sig-badge" title="${escapeHtml(t('Check its signatures'))}"><svg class="icon"><use href="#i-shield"/></svg><span></span></button>` : ''}</div>
+      <button type="button" class="icon-btn" aria-label="${escapeHtml(t('Remove this file’s pages'))}" title="${escapeHtml(t('Remove this file’s pages'))}"><svg class="icon"><use href="#i-x"/></svg></button>`;
     li.querySelector('.name').textContent = src.name;
     li.querySelector('.sub').textContent =
-      src.kind === 'image' ? (n > 1 ? `Image · used ${n} times` : 'Image') :
-      `${n === src.pageCount ? plural(n, 'page') : `${n} of ${src.pageCount} pages`}${src.raster ? ' · as images' : ''}`;
+      src.kind === 'image' ? (n > 1 ? t('Image · used {n} times', { n }) : t('Image')) :
+      [n === src.pageCount ? tn(n, '{n} page', '{n} pages') : t('{n} of {total} pages', { n, total: src.pageCount }), src.raster && t('as images')]
+        .filter(Boolean).join(' · ');
     const badge = li.querySelector('.sig-badge span');
     if (badge) {
       const n = src.signatures.count;
-      badge.textContent = n ? (n === 1 ? '1 signature' : `${n} signatures`) : 'Timestamped';
+      badge.textContent = n ? tn(n, '{n} signature', '{n} signatures') : t('Timestamped');
     }
     li.addEventListener('click', (e) => {
       if (e.target.closest('.sig-badge')) {
@@ -225,7 +268,7 @@ function renderFileList() {
       }
       if (e.target.closest('button')) {
         actions.removeSource(src.id);
-        toast(`Removed ${src.name}`, { action: { label: 'Undo', run: undo } });
+        toast(t('Removed {name}', { name: src.name }), { action: { label: t('Undo'), run: undo } });
         return;
       }
       const ids = actions.selectSource(src.id);
@@ -243,13 +286,13 @@ function updateChrome() {
   $('#empty').hidden = total > 0;
   grid.hidden = total === 0;
 
-  $('#sel-count').innerHTML = sel ? `<strong>${sel}</strong> of ${total} selected` : total ? 'No pages selected' : '';
+  $('#sel-count').innerHTML = sel ? t('<strong>{n}</strong> of {total} selected', { n: sel, total }) : total ? escapeHtml(t('No pages selected')) : '';
   $('#btn-select-none').hidden = !sel;
   $('#btn-select-all').disabled = !total || sel === total;
   for (const btn of $$('#sel-actions [data-cmd]')) btn.disabled = !sel;
   const reverseBtn = $('#sel-actions [data-cmd="reverse"]');
   reverseBtn.disabled = total < 2;
-  reverseBtn.title = sel >= 2 ? 'Reverse the order of the selected pages' : 'Reverse the order of all pages';
+  reverseBtn.title = sel >= 2 ? t('Reverse the order of the selected pages') : t('Reverse the order of all pages');
 
   $('#btn-undo').disabled = !canUndo();
   $('#btn-redo').disabled = !canRedo();
@@ -262,11 +305,11 @@ function updateChrome() {
   const imagesSelected = state.pages.some((p) => p.type === 'image' && state.selection.has(p.id));
   const applyBtn = $('#btn-apply-layout');
   applyBtn.disabled = !imagesSelected;
-  applyBtn.title = imagesSelected ? 'Use these settings for the selected image pages' : 'Select image pages first';
+  applyBtn.title = imagesSelected ? t('Use these settings for the selected image pages') : t('Select image pages first');
 
   renderFileList();
   const files = $('#file-list').children.length;
-  $('#status-text').textContent = total ? `${plural(total, 'page')} · ${plural(files, 'file')}` : 'No pages';
+  $('#status-text').textContent = total ? `${tn(total, '{n} page', '{n} pages')} · ${tn(files, '{n} file', '{n} files')}` : t('No pages');
 }
 
 subscribe(() => {
@@ -279,10 +322,10 @@ subscribe(() => {
 function openContextMenu(x, y, id) {
   if (!id) {
     showMenu(x, y, [
-      { label: 'Add files…', icon: 'file-plus', shortcut: 'Ctrl+O', action: () => chooseFiles() },
-      { label: 'Add blank page', icon: 'file', action: () => actions.insertBlank() },
+      { label: t('Add files…'), icon: 'file-plus', shortcut: keys('Ctrl+O'), action: () => chooseFiles() },
+      { label: t('Add blank page'), icon: 'file', action: () => actions.insertBlank() },
       '-',
-      { label: 'Select all', icon: 'check-square', shortcut: 'Ctrl+A', action: actions.selectAll, disabled: !state.pages.length },
+      { label: t('Select all'), icon: 'check-square', shortcut: keys('Ctrl+A'), action: actions.selectAll, disabled: !state.pages.length },
     ]);
     return;
   }
@@ -290,20 +333,20 @@ function openContextMenu(x, y, id) {
   const count = state.selection.size;
   const many = count > 1;
   showMenu(x, y, [
-    { heading: many ? `${count} pages selected` : `Page ${i + 1}` },
-    { label: 'Preview', icon: 'expand', shortcut: 'Enter', action: () => openPreview(id) },
+    { heading: many ? t('{n} pages selected', { n: count }) : t('Page {n}', { n: i + 1 }) },
+    { label: t('Preview'), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
     '-',
-    { label: 'Rotate right', icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },
-    { label: 'Rotate left', icon: 'rotate-ccw', shortcut: 'Shift+R', action: () => actions.rotate(-90) },
-    { label: 'Duplicate', icon: 'copy', shortcut: 'Ctrl+D', action: () => actions.duplicate() },
-    { label: 'Move to page number…', icon: 'move-to', shortcut: 'M', action: moveToPrompt },
+    { label: t('Rotate right'), icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },
+    { label: t('Rotate left'), icon: 'rotate-ccw', shortcut: keys('Shift+R'), action: () => actions.rotate(-90) },
+    { label: t('Duplicate'), icon: 'copy', shortcut: keys('Ctrl+D'), action: () => actions.duplicate() },
+    { label: t('Move to page number…'), icon: 'move-to', shortcut: 'M', action: moveToPrompt },
     '-',
-    { label: 'Insert files before', icon: 'file-plus', action: () => chooseFiles(i) },
-    { label: 'Insert files after', icon: 'file-plus', action: () => chooseFiles(i + 1) },
-    { label: 'Insert blank page after', icon: 'file', action: () => actions.insertBlank(i + 1) },
+    { label: t('Insert files before'), icon: 'file-plus', action: () => chooseFiles(i) },
+    { label: t('Insert files after'), icon: 'file-plus', action: () => chooseFiles(i + 1) },
+    { label: t('Insert blank page after'), icon: 'file', action: () => actions.insertBlank(i + 1) },
     '-',
-    { label: many ? 'Save selected pages as PDF…' : 'Save this page as PDF…', icon: 'file-up', shortcut: 'E', action: extractSelected },
-    { label: many ? `Delete ${count} pages` : 'Delete page', icon: 'trash', shortcut: 'Del', danger: true, action: () => deletePages() },
+    { label: many ? t('Save selected pages as PDF…') : t('Save this page as PDF…'), icon: 'file-up', shortcut: 'E', action: extractSelected },
+    { label: many ? t('Delete {n} pages', { n: count }) : t('Delete page'), icon: 'trash', shortcut: keys('Del'), danger: true, action: () => deletePages() },
   ]);
 }
 

@@ -1,6 +1,7 @@
 // Small UI building blocks: toasts, the busy overlay, confirm/prompt dialogs
 // and the context menu.
 
+import { t } from './i18n.js';
 import { $, clamp, icon, escapeHtml, nextFrame } from './util.js';
 
 // ---- Toasts ----
@@ -14,7 +15,7 @@ export function toast(message, { type = 'info', timeout, action } = {}) {
   el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.innerHTML = `${type === 'success' ? icon('check') : ''}<div class="toast-msg"></div>${
     action ? '<button type="button" class="toast-action"></button>' : ''
-  }<button type="button" class="toast-close" aria-label="Dismiss">${icon('x')}</button>`;
+  }<button type="button" class="toast-close" aria-label="${escapeHtml(t('Dismiss'))}">${icon('x')}</button>`;
   el.querySelector('.toast-msg').textContent = message;
   const close = () => {
     if (el.classList.contains('leaving')) return;
@@ -74,7 +75,7 @@ const ask = {
 };
 let askQueue = Promise.resolve();
 
-function openAsk({ title, message, okText = 'OK', cancelText = 'Cancel', danger = false, input = null }) {
+function openAsk({ title, message, okText = t('OK'), cancelText = t('Cancel'), danger = false, input = null }) {
   const run = () =>
     new Promise((resolve) => {
       const form = ask.dlg.querySelector('form');

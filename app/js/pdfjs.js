@@ -1,5 +1,6 @@
 // pdf.js setup, shared by loading and rendering.
 
+import { t } from './i18n.js';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -32,7 +33,7 @@ export async function openPdf(bytes, askPassword) {
     return await task.promise;
   } catch (err) {
     if (cancelled) throw new DOMException('Cancelled', 'AbortError');
-    if (err?.name === 'InvalidPDFException') throw new Error("This file isn't a valid PDF, or it is damaged.");
+    if (err?.name === 'InvalidPDFException') throw new Error(t('This file isn’t a valid PDF, or it is damaged.'));
     throw err;
   }
 }

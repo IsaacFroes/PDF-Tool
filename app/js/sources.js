@@ -6,6 +6,7 @@ import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { openSignatures } from './signatures.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
+import { t } from './i18n.js';
 import { canvasToBlob } from './util.js';
 
 const IMAGE_EXT = /\.(jpe?g|jfif|png|gif|webp|bmp|avif|svg|ico)$/i;
@@ -24,12 +25,12 @@ export async function loadFiles(files, { imageLayout, onProgress, onError }) {
   const pages = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    onProgress?.(i / files.length, `Opening ${file.name}…`);
+    onProgress?.(i / files.length, t('Opening {name}…', { name: file.name }));
     try {
       const kind = fileKind(file);
       if (kind === 'pdf') pages.push(...(await loadPdf(file)));
       else if (kind === 'image') pages.push(await loadImage(file, imageLayout));
-      else throw new Error('Unsupported file type. Use PDF, JPG, PNG, WEBP, GIF or BMP files.');
+      else throw new Error(t('Unsupported file type. Use PDF, JPG, PNG, WEBP, GIF or BMP files.'));
     } catch (err) {
       if (err?.name !== 'AbortError') onError?.(file, err);
     }
@@ -54,10 +55,12 @@ async function loadPdf(file) {
 
   const pdf = await openPdf(bytes, (retry) =>
     promptDialog({
-      title: 'Password required',
-      message: retry ? `That password didn't work for “${file.name}”. Try again.` : `“${file.name}” is protected. Enter its password to open it.`,
-      okText: 'Open',
-      input: { type: 'password', placeholder: 'Password' },
+      title: t('Password required'),
+      message: retry
+        ? t('That password didn’t work for “{name}”. Try again.', { name: file.name })
+        : t('“{name}” is protected. Enter its password to open it.', { name: file.name }),
+      okText: t('Open'),
+      input: { type: 'password', placeholder: t('Password') },
     }),
   );
 
@@ -66,11 +69,14 @@ async function loadPdf(file) {
   if (!lib) {
     const encrypted = /encrypt/i.test(String(libError?.message));
     const ok = await confirmDialog({
-      title: encrypted ? 'Protected PDF' : 'PDF needs conversion',
+      title: encrypted ? t('Protected PDF') : t('PDF needs conversion'),
       message:
-        `“${file.name}” ${encrypted ? 'is encrypted, so its pages can’t be copied as they are' : 'uses a structure this tool can’t edit directly'}.\n\n` +
-        'You can still add it: each page will be converted to a high-resolution image. It will look the same, but its text won’t be selectable or searchable.',
-      okText: 'Add as images',
+        (encrypted
+          ? t('“{name}” is encrypted, so its pages can’t be copied as they are.', { name: file.name })
+          : t('“{name}” uses a structure this tool can’t edit directly.', { name: file.name })) +
+        '\n\n' +
+        t('You can still add it: each page will be converted to a high-resolution image. It will look the same, but its text won’t be selectable or searchable.'),
+      okText: t('Add as images'),
     });
     if (!ok) {
       pdf.destroy();
@@ -82,11 +88,14 @@ async function loadPdf(file) {
 
   // The file itself is kept to sign it or save it as it is, which keeps its signatures.
   const source = addSource({ kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures });
-  const check = { label: 'Check', run: () => openSignatures(source) };
+  const check = { label: t('Check'), run: () => openSignatures(source) };
   if (signatures.count === 1) {
-    toast(`“${file.name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.`, { timeout: 12000, action: check });
+    toast(t('“{name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.', { name: file.name }), { timeout: 12000, action: check });
   } else if (signatures.count > 1) {
-    toast(`“${file.name}” has ${signatures.count} digital signatures. To keep them, sign or save it with all its pages unchanged.`, { timeout: 12000, action: check });
+    toast(
+      t('“{name}” has {n} digital signatures. To keep them, sign or save it with all its pages unchanged.', { name: file.name, n: signatures.count }),
+      { timeout: 12000, action: check },
+    );
   }
   const pages = [];
   for (let i = 0; i < pdf.numPages; i++) {
@@ -105,7 +114,7 @@ async function loadImage(file, layout) {
   const mime = sniffImageType(bytes);
   const width = img.naturalWidth;
   const height = img.naturalHeight;
-  if (!width || !height) throw new Error('This image has no size and could not be added.');
+  if (!width || !height) throw new Error(t('This image has no size, so it can’t be added.'));
 
   // JPEGs and PNGs go into the PDF untouched. JPEGs with an EXIF rotation and
   // other formats are redrawn first so they look the way the browser shows them.
@@ -125,7 +134,7 @@ function decodeImage(blob) {
     img.onload = () => resolve(img);
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('This image could not be read. Its format may not be supported by your browser.'));
+      reject(new Error(t('This image can’t be read. Its format may not be supported by your browser.')));
     };
     img.src = url;
   });

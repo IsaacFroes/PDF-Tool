@@ -4,7 +4,8 @@
 
 import { state, onCommit, undo } from './store.js';
 import { confirmDialog } from './ui.js';
-import { normAngle, plural } from './util.js';
+import { t, tn } from './i18n.js';
+import { normAngle } from './util.js';
 
 const warned = new Set(); // ids of signed sources whose warning was answered "keep"
 
@@ -30,15 +31,28 @@ onCommit((before, after) => {
     if (warned.has(source.id)) continue;
     warned.add(source.id);
     const n = source.signatures.count;
-    const its = n === 1 ? 'its signature' : `its ${plural(n, 'signature')}`;
-    const wasHere = before.some((p) => p.sourceId === source.id);
-    const message =
-      (wasHere
-        ? `“${source.name}” is digitally signed. With its pages changed, the PDF you save is a new one, which can’t keep ${its}: `
-        : `“${source.name}” is digitally signed. Together with other pages, the PDF you save is a new one, which can’t keep ${its}: `) +
-      `${n === 1 ? 'it is' : 'they are'} removed, and the document no longer shows as signed by anyone.\n\n` +
-      `To keep ${n === 1 ? 'it' : 'them'}, undo this, and save or sign all the pages of “${source.name}” as they are, on their own.`;
-    confirmDialog({ title: 'Editing a signed PDF', message, okText: 'Keep the change', cancelText: 'Undo it' }).then((keep) => {
+    const params = { name: source.name };
+    const what = before.some((p) => p.sourceId === source.id)
+      ? tn(
+          n,
+          '“{name}” is digitally signed. With its pages changed, the PDF you save is a new one, which can’t keep its signature: it is removed, and the document no longer shows as signed by anyone.',
+          '“{name}” is digitally signed. With its pages changed, the PDF you save is a new one, which can’t keep its {n} signatures: they are removed, and the document no longer shows as signed by anyone.',
+          params,
+        )
+      : tn(
+          n,
+          '“{name}” is digitally signed. Together with other pages, the PDF you save is a new one, which can’t keep its signature: it is removed, and the document no longer shows as signed by anyone.',
+          '“{name}” is digitally signed. Together with other pages, the PDF you save is a new one, which can’t keep its {n} signatures: they are removed, and the document no longer shows as signed by anyone.',
+          params,
+        );
+    const keep = tn(
+      n,
+      'To keep it, undo this, and save or sign all the pages of “{name}” as they are, on their own.',
+      'To keep them, undo this, and save or sign all the pages of “{name}” as they are, on their own.',
+      params,
+    );
+    const options = { title: t('Editing a signed PDF'), message: `${what}\n\n${keep}`, okText: t('Keep the change'), cancelText: t('Undo it') };
+    confirmDialog(options).then((keep) => {
       if (keep) return;
       warned.delete(source.id);
       undo();

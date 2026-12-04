@@ -4,6 +4,7 @@ import { PDFDocument, StandardFonts, degrees, rgb } from '../vendor/pdf-lib.esm.
 import { state } from './store.js';
 import { imageLayout } from './geometry.js';
 import { renderPage } from './render.js';
+import { t } from './i18n.js';
 import { canvasToBlob, describePages, normAngle, parseRanges } from './util.js';
 
 // Pages of PDFs that pdf-lib can't read are rendered at this many pixels per point (~180 DPI).
@@ -87,9 +88,9 @@ async function canvasBytes(canvas, type, quality) {
 
 function pageNumberText(format, n, last) {
   switch (format) {
-    case 'page-n': return `Page ${n}`;
+    case 'page-n': return t('Page {n}', { n });
     case 'n-of-total': return `${n} / ${last}`;
-    case 'page-n-of-total': return `Page ${n} of ${last}`;
+    case 'page-n-of-total': return t('Page {n} of {total}', { n, total: last });
     default: return String(n);
   }
 }
@@ -135,7 +136,7 @@ export function planSplit(mode, { n, ranges, selected }, total) {
   let groups;
   if (mode === 'every') {
     const size = Math.floor(Number(n));
-    if (!(size >= 1)) return { error: 'Enter how many pages each file should have.' };
+    if (!(size >= 1)) return { error: t('Enter how many pages each file should have.') };
     groups = [];
     for (let i = 0; i < total; i += size) groups.push(range(i, Math.min(total, i + size)));
   } else if (mode === 'ranges') {
@@ -144,7 +145,7 @@ export function planSplit(mode, { n, ranges, selected }, total) {
     groups = parsed.groups;
   } else {
     const starts = [...new Set(selected)].filter((i) => i > 0).sort((a, b) => a - b);
-    if (!starts.length) return { error: 'Select the pages where new files should start (other than page 1).' };
+    if (!starts.length) return { error: t('Select the pages where new files should start (other than page 1).') };
     const bounds = [0, ...starts, total];
     groups = bounds.slice(0, -1).map((from, k) => range(from, bounds[k + 1]));
   }

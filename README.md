@@ -5,6 +5,8 @@ turn images into pages, split documents, export pages as images, and sign PDFs
 with your digital certificate or ID card (such as the Spanish DNIe). Everything
 happens on your computer. Files are never uploaded.
 
+PDF Tool speaks English, Spanish (Spain) and Portuguese (Brazil).
+
 ## Installing (Windows 10 and 11)
 
 **Installer:** run `PDF-Tool-<version>-Setup.exe` and click **Install**. It
@@ -31,6 +33,10 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
 "%LOCALAPPDATA%\Programs\PDF Tool\Uninstall.exe" /quiet
 ```
 
+The installer is in Windows' display language when that's Spanish or
+Portuguese, and in English otherwise; `/lang=es`, `/lang=pt-BR` or `/lang=en`
+chooses one.
+
 **macOS / Linux:** unzip the portable ZIP and run `python3 server.py` in the
 `PDF Tool` folder (needs Python 3), then open the address it prints.
 
@@ -53,6 +59,7 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
+| **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
 
 Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes the thumbnails.
 
@@ -121,6 +128,10 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   the mouse, a pen or a finger. It's kept in this browser for next time. The
   stamp's text can be in any language (Cyrillic, Greek, Chinese…): lines the
   standard PDF font can't show are drawn as images.
+- **Language of the stamp:** the stamp's own words ("Digitally signed by",
+  "Date", "Reason"…) are in Spanish, Portuguese or English, whichever you
+  choose under **Language of the stamp**. It starts in the app's language, so
+  you can, for example, use PDF Tool in Portuguese and sign with a Spanish stamp.
 - **Checking signatures:** the signatures panel checks, in the app, that the
   bytes each signature covers are unchanged and that the signature
   matches its certificate, and reads the timestamps. Whether the certificate
@@ -190,6 +201,8 @@ app/                   the web app itself
   js/guard.js          the warning before editing a signed PDF
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/lifeline.js       tells the desktop launcher which windows are open
+  js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
+  js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1
                        (licences in vendor/licenses)
 packaging/
@@ -205,3 +218,15 @@ packaging/
   pdftool.ico, logo.png
   VERSION
 ```
+
+**Translations:** texts are written in English, in the code and in
+`index.html`. In JavaScript, wrap each in `t('…')`, with `{name}` placeholders
+(`t('Page {n}', { n })`), or in `tn(count, 'one', 'other')` when it depends on
+a number. `app/js/locales/es.js` and `pt-BR.js` map each English text to its
+translation (a pair `[one, other]` for `tn`); a text missing there shows in
+English. Key names are spelled `kbd:` plus the English name (`kbd:Shift`).
+`index.html` is translated when PDF Tool starts, so a new label there only
+needs its entries in the locale files. The Windows programs keep their own
+short tables: `Texts` in `signing.cs` (the helper's messages, in the language
+the app sends with each request) and `Lang` in `installer.cs` and
+`launcher.cs` (Windows' display language).
