@@ -4,6 +4,7 @@ import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
 import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
+import { openSignatures } from './signatures.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
 import { canvasToBlob } from './util.js';
 
@@ -77,15 +78,16 @@ async function loadPdf(file) {
     }
   }
 
-  const signatures = lib ? signatureInfo(lib) : { count: 0, locked: false };
-  if (signatures.count === 1) {
-    toast(`“${file.name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.`, { timeout: 9000 });
-  } else if (signatures.count > 1) {
-    toast(`“${file.name}” has ${signatures.count} digital signatures. To keep them, sign or save it with all its pages unchanged.`, { timeout: 9000 });
-  }
+  const signatures = lib ? signatureInfo(lib) : { count: 0, timestamps: 0, locked: false, certified: 0 };
 
   // The file itself is kept to sign it or save it as it is, which keeps its signatures.
   const source = addSource({ kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures });
+  const check = { label: 'Check', run: () => openSignatures(source) };
+  if (signatures.count === 1) {
+    toast(`“${file.name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.`, { timeout: 12000, action: check });
+  } else if (signatures.count > 1) {
+    toast(`“${file.name}” has ${signatures.count} digital signatures. To keep them, sign or save it with all its pages unchanged.`, { timeout: 12000, action: check });
+  }
   const pages = [];
   for (let i = 0; i < pdf.numPages; i++) {
     const page = await pdf.getPage(i + 1);

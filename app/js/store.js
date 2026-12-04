@@ -28,6 +28,13 @@ export function subscribe(fn) {
   listeners.add(fn);
 }
 
+const commitHooks = new Set();
+
+/** fn(before, after) runs after each edit (not after undo or redo), with the page lists. */
+export function onCommit(fn) {
+  commitHooks.add(fn);
+}
+
 export function notify() {
   for (const fn of listeners) fn();
 }
@@ -41,6 +48,7 @@ export function addSource(source) {
 
 /** Replace the page list as one undoable step. */
 export function commit(pages, { select, cursor } = {}) {
+  const before = state.pages;
   undoStack.push(state.pages);
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
@@ -54,6 +62,7 @@ export function commit(pages, { select, cursor } = {}) {
   if (cursor !== undefined) state.cursor = cursor;
   pruneSelection();
   notify();
+  for (const fn of commitHooks) fn(before, pages);
 }
 
 export const canUndo = () => undoStack.length > 0;

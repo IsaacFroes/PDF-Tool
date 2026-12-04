@@ -5,8 +5,10 @@
 // in Windows, including those on a smart card such as the Spanish DNIe, or a
 // .pfx/.p12 file) and returns a detached CMS signature (PAdES, ETSI.CAdES.detached)
 // over that digest. Windows itself asks for the card's PIN. It can add a trusted
-// timestamp from a timestamp authority (PAdES baseline B-T), and check online
-// whether a certificate has been revoked.
+// timestamp from a timestamp authority (PAdES baseline B-T), check online
+// whether a certificate has been revoked, gather the revocation data that keeps a
+// signature verifiable for years (PAdES B-LT), timestamp whole documents (B-LTA),
+// and report whether the certificates of a signature found in a PDF are trusted.
 //
 // It is compiled into PDF Tool.exe (see launcher.cs) and, when running from
 // source, loaded by server.py through PowerShell. Both call SigningService.Handle.
@@ -35,7 +37,8 @@ namespace PdfToolSigning
         static readonly object SignLock = new object();
 
         /// <summary>
-        /// Answer a request from the web app. action is "certs", "inspect", "check" or "sign";
+        /// Answer a request from the web app. action is "certs", "inspect", "check", "sign",
+        /// "timestamp", "validation" or "trust";
         /// body holds form-encoded fields. Returns the HTTP status; json gets the reply.
         /// </summary>
         public static int Handle(string action, string body, out string json)
@@ -68,6 +71,24 @@ namespace PdfToolSigning
                     lock (SignLock) cms = Sign(form, digest, out timestampError);
                     json = "{\"cms\":" + Json(Convert.ToBase64String(cms))
                         + (timestampError != null ? ",\"timestampError\":" + Json(timestampError) : "") + "}";
+                    return 200;
+                }
+                if (action == "timestamp")
+                {
+                    byte[] digest = FromHex(Field(form, "digest"));
+                    if (digest == null || digest.Length != 32) throw new SigningException("request", "The document digest is missing or invalid.");
+                    byte[] token = Timestamp.Request(Field(form, "tsa"), digest);
+                    json = "{\"token\":" + Json(Convert.ToBase64String(token)) + "}";
+                    return 200;
+                }
+                if (action == "validation")
+                {
+                    json = Validation.Collect(FromBase64(Field(form, "cms")));
+                    return 200;
+                }
+                if (action == "trust")
+                {
+                    json = TrustReport(form);
                     return 200;
                 }
                 json = Error("request", "Unknown signing request.");
@@ -479,7 +500,39 @@ namespace PdfToolSigning
 
         /// The certificates between the signer and its root, found offline in the PFX file
         /// and the Windows certificate stores. Validators use them to check the signer.
-        static List<X509Certificate2> Chain(X509Certificate2 signer, X509Certificate2Collection extra)
+        internal static List<X509Certificate2> Chain(X509Certificate2 signer, X509Certificate2Collection extra)
+        {
+            X509Certificate2Collection pool = Pool(extra);
+            var chain = new List<X509Certificate2>();
+            X509Certificate2 current = signer;
+            for (int depth = 0; depth < 6 && !IsSelfIssued(current); depth++)
+            {
+                X509Certificate2 issuer = FindIssuer(current, pool);
+                if (issuer == null || IsSelfIssued(issuer)) break; // roots come from the validator's own trust list
+                chain.Add(issuer);
+                current = issuer;
+            }
+            return chain;
+        }
+
+        /// The certificate, the authorities above it and, when found, its root.
+        internal static List<X509Certificate2> FullChain(X509Certificate2 cert, X509Certificate2Collection extra)
+        {
+            X509Certificate2Collection pool = Pool(extra);
+            var chain = new List<X509Certificate2> { cert };
+            X509Certificate2 current = cert;
+            for (int depth = 0; depth < 8 && !IsSelfIssued(current); depth++)
+            {
+                X509Certificate2 issuer = FindIssuer(current, pool);
+                if (issuer == null) break;
+                chain.Add(issuer);
+                current = issuer;
+            }
+            return chain;
+        }
+
+        /// The given certificates and those of the Windows certificate stores' authorities.
+        static X509Certificate2Collection Pool(X509Certificate2Collection extra)
         {
             var pool = new X509Certificate2Collection();
             pool.AddRange(extra);
@@ -498,20 +551,10 @@ namespace PdfToolSigning
                     catch (CryptographicException) { }
                 }
             }
-
-            var chain = new List<X509Certificate2>();
-            X509Certificate2 current = signer;
-            for (int depth = 0; depth < 6 && !IsSelfIssued(current); depth++)
-            {
-                X509Certificate2 issuer = FindIssuer(current, pool);
-                if (issuer == null || IsSelfIssued(issuer)) break; // roots come from the validator's own trust list
-                chain.Add(issuer);
-                current = issuer;
-            }
-            return chain;
+            return pool;
         }
 
-        static X509Certificate2 FindIssuer(X509Certificate2 cert, X509Certificate2Collection pool)
+        internal static X509Certificate2 FindIssuer(X509Certificate2 cert, X509Certificate2Collection pool)
         {
             string keyId = AuthorityKeyId(cert);
             X509Certificate2 fallback = null;
@@ -553,7 +596,7 @@ namespace PdfToolSigning
             }
         }
 
-        static bool IsSelfIssued(X509Certificate2 cert)
+        internal static bool IsSelfIssued(X509Certificate2 cert)
         {
             return SameBytes(cert.SubjectName.RawData, cert.IssuerName.RawData);
         }
@@ -639,6 +682,109 @@ namespace PdfToolSigning
         static string RevocationReply(string result, string detail)
         {
             return "{\"revocation\":" + Json(result) + (detail != null ? ",\"detail\":" + Json(detail) : "") + "}";
+        }
+
+        // ---- Signatures found in a PDF ----
+
+        /// Whether the certificates of a signature found in a PDF lead to an authority
+        /// Windows trusts, were valid when it was signed, and haven't been revoked.
+        /// Fields: certs (base64, comma-separated, the signer's first), time (when it was
+        /// signed, ISO 8601), timestamped ("1" when that time comes from a timestamp).
+        static string TrustReport(Dictionary<string, string> form)
+        {
+            var all = new X509Certificate2Collection();
+            X509Certificate2 leaf = null;
+            foreach (string part in (Field(form, "certs") ?? "").Split(','))
+            {
+                if (part.Length == 0) continue;
+                var cert = new X509Certificate2(FromBase64(part));
+                if (leaf == null) leaf = cert;
+                all.Add(cert);
+            }
+            if (leaf == null) throw new SigningException("request", "The signature has no certificate.");
+            DateTime when;
+            bool hasTime = DateTime.TryParse(Field(form, "time") ?? "", CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when);
+            bool timestamped = Field(form, "timestamped") == "1";
+
+            var chain = new X509Chain();
+            try
+            {
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
+                chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
+                chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(15);
+                chain.ChainPolicy.ExtraStore.AddRange(all);
+                if (hasTime) chain.ChainPolicy.VerificationTime = when.ToLocalTime();
+                chain.Build(leaf);
+
+                X509ChainStatusFlags seen = X509ChainStatusFlags.NoError;
+                int count = chain.ChainElements.Count;
+                int revokedAt = -1;
+                var names = new List<string>();
+                for (int i = 0; i < count; i++)
+                {
+                    X509ChainElement element = chain.ChainElements[i];
+                    names.Add(Json(element.Certificate.GetNameInfo(X509NameType.SimpleName, false)));
+                    if (i == count - 1 && IsSelfIssued(element.Certificate)) continue;
+                    foreach (X509ChainStatus status in element.ChainElementStatus)
+                    {
+                        if ((status.Status & X509ChainStatusFlags.Revoked) != 0 && revokedAt < 0) revokedAt = i;
+                        seen |= status.Status;
+                    }
+                }
+                foreach (X509ChainStatus status in chain.ChainStatus) seen |= status.Status;
+
+                bool complete = count > 0 && IsSelfIssued(chain.ChainElements[count - 1].Certificate) && (seen & X509ChainStatusFlags.PartialChain) == 0;
+                string trust =
+                    (seen & (X509ChainStatusFlags.NotSignatureValid | X509ChainStatusFlags.Cyclic)) != 0 ? "broken" :
+                    !complete ? "incomplete" :
+                    (seen & X509ChainStatusFlags.UntrustedRoot) != 0 ? "untrusted" : "trusted";
+                bool timeValid = (seen & X509ChainStatusFlags.NotTimeValid) == 0;
+
+                string revocation, detail = null, revokedOn = null;
+                if (revokedAt >= 0)
+                {
+                    // When was it revoked? Only the issuer's OCSP service says.
+                    X509Certificate2 cert = chain.ChainElements[revokedAt].Certificate;
+                    X509Certificate2 issuer = revokedAt + 1 < count ? chain.ChainElements[revokedAt + 1].Certificate : null;
+                    int status;
+                    DateTime date;
+                    if (issuer != null) Ocsp.Fetch(cert, issuer, out status, out date);
+                    else { status = -1; date = DateTime.MinValue; }
+                    if (status != 1 && Validation.RevocationDate(cert, out date)) status = 1;
+                    if (status == 1) revokedOn = date.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+                    revocation = status == 1 && hasTime && timestamped && date.ToUniversalTime() > when ? "revokedLater" : "revoked";
+                    if (revokedAt > 0) detail = "The authority that issued it (" + cert.GetNameInfo(X509NameType.SimpleName, false) + ") has been revoked.";
+                }
+                else if (trust == "untrusted")
+                {
+                    revocation = "unknown";
+                    detail = "Windows doesn't ask authorities it doesn't trust.";
+                }
+                else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
+                {
+                    revocation = "unknown";
+                    detail = "The issuer's revocation service couldn't be reached.";
+                }
+                else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
+                {
+                    revocation = "unknown";
+                    detail = "The issuer no longer says, which is usual once a certificate has expired.";
+                }
+                else
+                {
+                    revocation = complete ? "good" : "unknown";
+                }
+                return "{\"trust\":" + Json(trust) + ",\"timeValid\":" + (timeValid ? "true" : "false")
+                    + ",\"revocation\":" + Json(revocation)
+                    + (revokedOn != null ? ",\"revokedOn\":" + Json(revokedOn) : "")
+                    + (detail != null ? ",\"detail\":" + Json(detail) : "")
+                    + ",\"chain\":[" + string.Join(",", names) + "]}";
+            }
+            finally
+            {
+                chain.Reset();
+            }
         }
 
         // ---- Certificate files (.pfx / .p12) ----
@@ -791,6 +937,16 @@ namespace PdfToolSigning
             return form.TryGetValue(name, out value) ? value : null;
         }
 
+        static byte[] FromBase64(string text)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(text)) return Convert.FromBase64String(text);
+            }
+            catch (FormatException) { }
+            throw new SigningException("request", "The request is missing data or has invalid data.");
+        }
+
         static byte[] FromHex(string hex)
         {
             if (hex == null || hex.Length % 2 != 0) return null;
@@ -804,7 +960,7 @@ namespace PdfToolSigning
 
         /// A JSON string with everything outside printable ASCII escaped, so the reply
         /// survives any console code page on the way (see server.py).
-        static string Json(string text)
+        internal static string Json(string text)
         {
             var sb = new StringBuilder("\"");
             foreach (char c in text ?? "")
@@ -939,7 +1095,7 @@ namespace PdfToolSigning
         }
 
         /// The issuer name and serial number exactly as encoded in the certificate.
-        static void IssuerAndSerial(byte[] cert, out byte[] issuer, out byte[] serial)
+        internal static void IssuerAndSerial(byte[] cert, out byte[] issuer, out byte[] serial)
         {
             byte tag;
             int start, length;
@@ -995,7 +1151,7 @@ namespace PdfToolSigning
             byte[] reply;
             try
             {
-                reply = Post(uri, request);
+                reply = Http.Post(uri, "application/timestamp-query", "application/timestamp-reply", request, 1 << 20);
             }
             catch (WebException ex)
             {
@@ -1023,34 +1179,6 @@ namespace PdfToolSigning
             catch (CryptographicException)
             {
                 throw new SigningService.SigningException("timestamp", server + " sent a timestamp that isn't validly signed.");
-            }
-        }
-
-        static byte[] Post(Uri uri, byte[] body)
-        {
-            // Programs built without a target framework default to old TLS versions; https servers need 1.2.
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            var request = (HttpWebRequest)WebRequest.Create(uri);
-            request.Method = "POST";
-            request.ContentType = "application/timestamp-query";
-            request.Accept = "application/timestamp-reply";
-            request.UserAgent = "PDF Tool";
-            request.Timeout = 20000;
-            request.ReadWriteTimeout = 20000;
-            request.ContentLength = body.Length;
-            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
-            using (var response = (HttpWebResponse)request.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (var buffer = new MemoryStream())
-            {
-                var chunk = new byte[8192];
-                int n;
-                while ((n = stream.Read(chunk, 0, chunk.Length)) > 0)
-                {
-                    buffer.Write(chunk, 0, n);
-                    if (buffer.Length > (1 << 20)) throw new IOException("Its answer is too large.");
-                }
-                return buffer.ToArray();
             }
         }
 
@@ -1126,6 +1254,429 @@ namespace PdfToolSigning
             for (int i = 0; i < length - skipData; i++)
                 if (data[start + skipData + i] != expected[skipExpected + i]) return false;
             return true;
+        }
+    }
+
+    /// Small HTTP requests to certification authorities and timestamp servers.
+    static class Http
+    {
+        public static byte[] Post(Uri uri, string contentType, string accept, byte[] body, int limit)
+        {
+            HttpWebRequest request = Create(uri);
+            request.Method = "POST";
+            request.ContentType = contentType;
+            request.Accept = accept;
+            request.ContentLength = body.Length;
+            using (Stream stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
+            return Read(request, limit);
+        }
+
+        public static byte[] Get(Uri uri, int limit)
+        {
+            return Read(Create(uri), limit);
+        }
+
+        static HttpWebRequest Create(Uri uri)
+        {
+            // Programs built without a target framework default to old TLS versions; https servers need 1.2.
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            var request = (HttpWebRequest)WebRequest.Create(uri);
+            request.UserAgent = "PDF Tool";
+            request.Timeout = 20000;
+            request.ReadWriteTimeout = 20000;
+            return request;
+        }
+
+        static byte[] Read(HttpWebRequest request, int limit)
+        {
+            using (var response = (HttpWebResponse)request.GetResponse())
+            using (Stream stream = response.GetResponseStream())
+            using (var buffer = new MemoryStream())
+            {
+                var chunk = new byte[16384];
+                int n;
+                while ((n = stream.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    buffer.Write(chunk, 0, n);
+                    if (buffer.Length > limit) throw new IOException("Its answer is too large.");
+                }
+                return buffer.ToArray();
+            }
+        }
+    }
+
+    /// Where a certificate's issuer publishes whether it has been revoked.
+    static class Urls
+    {
+        /// The OCSP services (authority information access, id-ad-ocsp).
+        public static List<string> Ocsp(X509Certificate2 cert)
+        {
+            return Access(cert, "1.3.6.1.5.5.7.48.1");
+        }
+
+        /// Where the issuer's own certificate can be downloaded (id-ad-caIssuers).
+        public static List<string> CaIssuers(X509Certificate2 cert)
+        {
+            return Access(cert, "1.3.6.1.5.5.7.48.2");
+        }
+
+        static List<string> Access(X509Certificate2 cert, string method)
+        {
+            var urls = new List<string>();
+            X509Extension ext = cert.Extensions["1.3.6.1.5.5.7.1.1"];
+            if (ext == null) return urls;
+            byte[] ocsp = Der.Oid(method);
+            try
+            {
+                byte[] raw = ext.RawData;
+                byte tag;
+                int start, length;
+                Der.Read(raw, 0, out tag, out start, out length);
+                for (int pos = start; pos < start + length;)
+                {
+                    int itemStart, itemLength;
+                    int next = Der.Read(raw, pos, out tag, out itemStart, out itemLength); // AccessDescription
+                    int methodStart, methodLength, nameStart, nameLength;
+                    int afterMethod = Der.Read(raw, itemStart, out tag, out methodStart, out methodLength);
+                    bool isOcsp = SameBytes(Der.Slice(raw, itemStart, afterMethod), ocsp);
+                    Der.Read(raw, afterMethod, out tag, out nameStart, out nameLength);
+                    if (isOcsp && tag == 0x86) Add(urls, Encoding.ASCII.GetString(raw, nameStart, nameLength));
+                    pos = next;
+                }
+            }
+            catch (FormatException) { }
+            return urls;
+        }
+
+        /// The web addresses of its CRL distribution points.
+        public static List<string> Crl(X509Certificate2 cert)
+        {
+            var urls = new List<string>();
+            X509Extension ext = cert.Extensions["2.5.29.31"];
+            if (ext == null) return urls;
+            try
+            {
+                Collect(ext.RawData, 0, ext.RawData.Length, urls, 0);
+            }
+            catch (FormatException) { }
+            return urls;
+        }
+
+        static void Collect(byte[] data, int start, int end, List<string> urls, int depth)
+        {
+            for (int pos = start; pos < end;)
+            {
+                byte tag;
+                int contentStart, contentLength;
+                int next = Der.Read(data, pos, out tag, out contentStart, out contentLength);
+                if (tag == 0x86) Add(urls, Encoding.ASCII.GetString(data, contentStart, contentLength));
+                else if ((tag & 0x20) != 0 && depth < 8) Collect(data, contentStart, contentStart + contentLength, urls, depth + 1);
+                pos = next;
+            }
+        }
+
+        static void Add(List<string> urls, string url)
+        {
+            // Only web addresses: LDAP directories aren't reachable from most places.
+            if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                if (!urls.Contains(url)) urls.Add(url);
+        }
+
+        internal static bool SameBytes(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+            return true;
+        }
+    }
+
+    /// Online Certificate Status Protocol (RFC 6960) requests.
+    static class Ocsp
+    {
+        /// Ask the issuer's OCSP service about the certificate. Returns its whole answer
+        /// (an OCSPResponse, as a PDF's DSS stores it) and sets status: 0 good, 1 revoked
+        /// (then revokedAt), 2 unknown, -1 no answer.
+        public static byte[] Fetch(X509Certificate2 cert, X509Certificate2 issuer, out int status, out DateTime revokedAt)
+        {
+            status = -1;
+            revokedAt = DateTime.MinValue;
+            byte[] issuerName, serial;
+            Cms.IssuerAndSerial(cert.RawData, out issuerName, out serial);
+            byte[] nameHash, keyHash;
+            using (var sha1 = SHA1.Create())
+            {
+                nameHash = sha1.ComputeHash(issuerName);
+                keyHash = sha1.ComputeHash(issuer.GetPublicKey());
+            }
+            byte[] certId = Der.Sequence(Der.Sequence(Der.Oid("1.3.14.3.2.26"), Der.Null), Der.OctetString(nameHash), Der.OctetString(keyHash), serial);
+            byte[] request = Der.Sequence(Der.Sequence(Der.Sequence(Der.Sequence(certId)))); // OCSPRequest { TBSRequest { requestList { Request { CertID } } } }
+
+            foreach (string url in Urls.Ocsp(cert))
+            {
+                try
+                {
+                    byte[] reply = Http.Post(new Uri(url), "application/ocsp-request", "application/ocsp-response", request, 1 << 20);
+                    DateTime date;
+                    int answer = Status(reply, serial, out date);
+                    if (answer == 0 || answer == 1)
+                    {
+                        status = answer;
+                        revokedAt = date;
+                        return reply;
+                    }
+                    if (answer == 2) status = 2;
+                }
+                catch (WebException) { }
+                catch (IOException) { }
+                catch (FormatException) { }
+            }
+            return null;
+        }
+
+        /// The certificate's status in an OCSPResponse: 0 good, 1 revoked, 2 unknown, -1 not answered.
+        static int Status(byte[] reply, byte[] serial, out DateTime revokedAt)
+        {
+            revokedAt = DateTime.MinValue;
+            byte tag;
+            int start, length, pos;
+            Der.Read(reply, 0, out tag, out start, out length);                 // OCSPResponse
+            int end = start + length;
+            int valueStart, valueLength;
+            pos = Der.Read(reply, start, out tag, out valueStart, out valueLength); // responseStatus
+            if (tag != 0x0A || valueLength != 1 || reply[valueStart] != 0 || pos >= end) return -1;
+            Der.Read(reply, pos, out tag, out start, out length);               // [0] responseBytes
+            Der.Read(reply, start, out tag, out start, out length);             // ResponseBytes
+            pos = Der.Read(reply, start, out tag, out valueStart, out valueLength); // responseType
+            Der.Read(reply, pos, out tag, out start, out length);               // response OCTET STRING
+            Der.Read(reply, start, out tag, out start, out length);             // BasicOCSPResponse
+            Der.Read(reply, start, out tag, out start, out length);             // ResponseData
+            int dataEnd = start + length;
+            pos = start;
+            pos = Skip(reply, pos, 0xA0);                                       // [0] version
+            pos = Der.Read(reply, pos, out tag, out valueStart, out valueLength); // responderID
+            pos = Der.Read(reply, pos, out tag, out valueStart, out valueLength); // producedAt
+            Der.Read(reply, pos, out tag, out start, out length);               // responses
+            int serialStart, serialLength;
+            byte serialTag;
+            Der.Read(serial, 0, out serialTag, out serialStart, out serialLength);
+            for (int item = start; item < start + length;)
+            {
+                int itemStart, itemLength;
+                int nextItem = Der.Read(reply, item, out tag, out itemStart, out itemLength); // SingleResponse
+                int idStart, idLength;
+                int afterId = Der.Read(reply, itemStart, out tag, out idStart, out idLength); // CertID
+                int p = Der.Read(reply, idStart, out tag, out valueStart, out valueLength);  // hashAlgorithm
+                p = Der.Read(reply, p, out tag, out valueStart, out valueLength);            // issuerNameHash
+                p = Der.Read(reply, p, out tag, out valueStart, out valueLength);            // issuerKeyHash
+                Der.Read(reply, p, out tag, out valueStart, out valueLength);                // serialNumber
+                bool ours = valueLength == serialLength;
+                for (int i = 0; ours && i < valueLength; i++) ours = reply[valueStart + i] == serial[serialStart + i];
+                if (ours)
+                {
+                    int statusStart, statusLength;
+                    Der.Read(reply, afterId, out tag, out statusStart, out statusLength);     // certStatus
+                    if (tag == 0x80) return 0;
+                    if (tag == 0xA1)
+                    {
+                        Der.Read(reply, statusStart, out tag, out valueStart, out valueLength); // revocationTime
+                        revokedAt = GeneralizedTime(Encoding.ASCII.GetString(reply, valueStart, valueLength));
+                        return 1;
+                    }
+                    return 2;
+                }
+                item = nextItem;
+            }
+            return -1;
+        }
+
+        static int Skip(byte[] data, int pos, byte optionalTag)
+        {
+            if (data[pos] != optionalTag) return pos;
+            byte tag;
+            int start, length;
+            return Der.Read(data, pos, out tag, out start, out length);
+        }
+
+        static DateTime GeneralizedTime(string text)
+        {
+            string plain = text.TrimEnd('Z');
+            int dot = plain.IndexOf('.');
+            if (dot >= 0) plain = plain.Substring(0, dot);
+            return DateTime.SpecifyKind(DateTime.ParseExact(plain, "yyyyMMddHHmmss", CultureInfo.InvariantCulture), DateTimeKind.Utc);
+        }
+    }
+
+    /// The certificates and revocation answers that let a signature be checked years
+    /// later, when the issuers may no longer answer (PAdES baseline B-LT).
+    static class Validation
+    {
+        const string TimestampTokenAttribute = "1.2.840.113549.1.9.16.2.14";
+
+        /// For a CMS signature: its signer's certificates up to the root, and those of the
+        /// timestamp authority that timestamped it, each with an OCSP answer or a CRL.
+        /// Replies {"certs":[...],"ocsps":[...],"crls":[...],"missing":[...]} (base64 DER).
+        public static string Collect(byte[] cms)
+        {
+            var found = new Found();
+            var signed = new SignedCms();
+            signed.Decode(cms);
+            SignerInfo signer = signed.SignerInfos[0];
+            Add(found, signer.Certificate, signed.Certificates);
+            foreach (CryptographicAttributeObject attribute in signer.UnsignedAttributes)
+            {
+                if (attribute.Oid.Value != TimestampTokenAttribute) continue;
+                foreach (AsnEncodedData value in attribute.Values)
+                {
+                    var token = new SignedCms();
+                    token.Decode(value.RawData);
+                    Add(found, token.SignerInfos[0].Certificate, token.Certificates);
+                }
+            }
+            return "{\"certs\":" + List(found.Certs) + ",\"ocsps\":" + List(found.Ocsps) + ",\"crls\":" + List(found.Crls)
+                + ",\"missing\":[" + string.Join(",", found.Missing.ConvertAll(SigningService.Json)) + "]}";
+        }
+
+        sealed class Found
+        {
+            public readonly List<byte[]> Certs = new List<byte[]>();
+            public readonly List<byte[]> Ocsps = new List<byte[]>();
+            public readonly List<byte[]> Crls = new List<byte[]>();
+            public readonly List<string> Missing = new List<string>();
+            public readonly HashSet<string> Seen = new HashSet<string>();
+        }
+
+        static void Add(Found found, X509Certificate2 cert, X509Certificate2Collection extra)
+        {
+            if (cert == null) return;
+            List<X509Certificate2> chain = SigningService.FullChain(cert, extra);
+            // Authorities missing from the signature and from Windows: download them, as validators would.
+            for (int depth = 0; depth < 4 && !SigningService.IsSelfIssued(chain[chain.Count - 1]); depth++)
+            {
+                X509Certificate2 issuer = DownloadIssuer(chain[chain.Count - 1]);
+                if (issuer == null) break;
+                chain.Add(issuer);
+            }
+            for (int i = 0; i < chain.Count; i++)
+            {
+                X509Certificate2 current = chain[i];
+                if (!found.Seen.Add(current.Thumbprint)) continue;
+                found.Certs.Add(current.RawData);
+                if (SigningService.IsSelfIssued(current)) continue; // a root: trusted or not, never revoked
+                X509Certificate2 issuer = i + 1 < chain.Count ? chain[i + 1] : null;
+                int status = -1;
+                DateTime revokedAt;
+                byte[] ocsp = issuer != null ? Ocsp.Fetch(current, issuer, out status, out revokedAt) : null;
+                if (ocsp != null)
+                {
+                    found.Ocsps.Add(ocsp);
+                    continue;
+                }
+                byte[] crl = Crl(current);
+                if (crl != null)
+                {
+                    bool known = false;
+                    foreach (byte[] other in found.Crls) known |= Urls.SameBytes(other, crl);
+                    if (!known) found.Crls.Add(crl);
+                    continue;
+                }
+                found.Missing.Add(current.GetNameInfo(X509NameType.SimpleName, false));
+            }
+        }
+
+        static X509Certificate2 DownloadIssuer(X509Certificate2 cert)
+        {
+            foreach (string url in Urls.CaIssuers(cert))
+            {
+                try
+                {
+                    byte[] data = Http.Get(new Uri(url), 1 << 20);
+                    var found = new X509Certificate2Collection();
+                    found.Import(data); // a certificate, or a PKCS #7 bundle of them
+                    foreach (X509Certificate2 candidate in found)
+                        if (Urls.SameBytes(candidate.SubjectName.RawData, cert.IssuerName.RawData)) return candidate;
+                }
+                catch (WebException) { }
+                catch (IOException) { }
+                catch (FormatException) { }
+                catch (CryptographicException) { }
+            }
+            return null;
+        }
+
+        /// When the certificate was revoked, as its CRL says.
+        public static bool RevocationDate(X509Certificate2 cert, out DateTime date)
+        {
+            date = DateTime.MinValue;
+            byte[] crl = Crl(cert);
+            if (crl == null) return false;
+            byte[] issuer, serial;
+            Cms.IssuerAndSerial(cert.RawData, out issuer, out serial);
+            try
+            {
+                byte tag;
+                int start, length, valueStart, valueLength;
+                Der.Read(crl, 0, out tag, out start, out length);                          // CertificateList
+                Der.Read(crl, start, out tag, out start, out length);                      // TBSCertList
+                int end = start + length;
+                int pos = start;
+                if (crl[pos] == 0x02) pos = Der.Read(crl, pos, out tag, out valueStart, out valueLength); // version
+                pos = Der.Read(crl, pos, out tag, out valueStart, out valueLength);       // signature
+                pos = Der.Read(crl, pos, out tag, out valueStart, out valueLength);       // issuer
+                pos = Der.Read(crl, pos, out tag, out valueStart, out valueLength);       // thisUpdate
+                if (pos < end && (crl[pos] == 0x17 || crl[pos] == 0x18)) pos = Der.Read(crl, pos, out tag, out valueStart, out valueLength); // nextUpdate
+                if (pos >= end || crl[pos] != 0x30) return false;                          // no revoked certificates
+                Der.Read(crl, pos, out tag, out start, out length);
+                for (int item = start; item < start + length;)
+                {
+                    int entryStart, entryLength;
+                    int next = Der.Read(crl, item, out tag, out entryStart, out entryLength);
+                    int afterSerial = Der.Read(crl, entryStart, out tag, out valueStart, out valueLength);
+                    if (Urls.SameBytes(Der.Slice(crl, entryStart, afterSerial), serial))
+                    {
+                        Der.Read(crl, afterSerial, out tag, out valueStart, out valueLength);
+                        string text = Encoding.ASCII.GetString(crl, valueStart, valueLength).TrimEnd('Z');
+                        string format = tag == 0x17 ? "yyMMddHHmmss" : "yyyyMMddHHmmss";
+                        int dot = text.IndexOf('.');
+                        if (dot >= 0) text = text.Substring(0, dot);
+                        date = DateTime.SpecifyKind(DateTime.ParseExact(text, format, CultureInfo.InvariantCulture), DateTimeKind.Utc);
+                        return true;
+                    }
+                    item = next;
+                }
+            }
+            catch (FormatException) { }
+            return false;
+        }
+
+        /// The certificate's CRL, from the first of its distribution points that answers.
+        static byte[] Crl(X509Certificate2 cert)
+        {
+            foreach (string url in Urls.Crl(cert))
+            {
+                try
+                {
+                    byte[] data = Http.Get(new Uri(url), 16 << 20);
+                    string text = data.Length > 10 ? Encoding.ASCII.GetString(data, 0, 10) : "";
+                    if (text.StartsWith("-----BEGIN"))
+                    {
+                        string pem = Encoding.ASCII.GetString(data);
+                        int from = pem.IndexOf('\n'), to = pem.IndexOf("-----END", StringComparison.Ordinal);
+                        if (from > 0 && to > from) data = Convert.FromBase64String(pem.Substring(from, to - from).Replace("\r", "").Replace("\n", ""));
+                    }
+                    if (data.Length > 0 && data[0] == 0x30) return data;
+                }
+                catch (WebException) { }
+                catch (IOException) { }
+                catch (FormatException) { }
+            }
+            return null;
+        }
+
+        static string List(List<byte[]> items)
+        {
+            var parts = new List<string>();
+            foreach (byte[] item in items) parts.Add("\"" + Convert.ToBase64String(item) + "\"");
+            return "[" + string.Join(",", parts) + "]";
         }
     }
 

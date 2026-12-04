@@ -48,7 +48,9 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp is added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
+| **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
+| **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
 
@@ -78,7 +80,7 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   the one for logging in. Windows asks for the PIN in its own window.
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
-  check.
+  check. With a timestamp and long-term validation they are PAdES B-LTA.
 - **Trusted timestamp** (on by default): a timestamp server certifies, with
   its own clock, when you signed (PAdES B-T), so the time doesn't depend on
   your computer's. It needs internet, and the server receives only a
@@ -86,6 +88,14 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   qualified service (free, recognised in the EU); you can type another
   RFC 3161 server, such as ACCV's (`http://tss.accv.es:8318/tsa`). If it
   can't be reached, PDF Tool asks whether to save without a timestamp.
+- **Long-term validation** (on by default, **Keep it verifiable for years**):
+  after signing, PDF Tool collects the certificates of the chain and the
+  issuers' answers saying they weren't revoked (OCSP and CRL), puts them in the
+  PDF (PAdES B-LT), and seals everything with a document timestamp (B-LTA). The
+  signature can then still be checked after your certificate expires or the
+  issuer's services close. It needs internet; the services asked only receive
+  certificate numbers, never the document. If some data can't be had, the PDF
+  is saved signed and a message says what's missing.
 - **Revoked certificates:** before signing, PDF Tool asks the certificate's
   issuer online (OCSP or CRL, through Windows) whether it has been revoked. A
   revoked certificate can't sign. If the answer can't be had (no internet, or
@@ -95,6 +105,31 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   each person who signs) can be signed in them: choose the field under
   **Sign in** in the Save dialog, and the stamp fills that box. Fields already
   signed aren't offered.
+- **Preparing a PDF for others:** under **Signature fields for others**, add a
+  named box for each person who must sign and place it on the page. They can
+  sign in it with PDF Tool, Adobe Acrobat Reader or AutoFirma. When you sign
+  too, the fields are added before your signature, so theirs don't disturb it.
+  Adding fields to an already signed PDF (without changing its pages) keeps its
+  signatures valid.
+- **Certifying:** the first signature of a PDF can certify it (**Certify the
+  document**): it then states which changes are allowed afterwards (filling in
+  forms and signing; also comments; or none). Readers such as Acrobat show a
+  certified document with a blue bar, and flag any change it doesn't allow.
+- **Handwritten signature or logo:** tick **Handwritten signature or logo** and
+  choose an image (a scan or photo of your signature on white paper, whose
+  background is made transparent, or a logo), or click **Draw…** to sign with
+  the mouse, a pen or a finger. It's kept in this browser for next time. The
+  stamp's text can be in any language (Cyrillic, Greek, Chinese…): lines the
+  standard PDF font can't show are drawn as images.
+- **Checking signatures:** the signatures panel checks, in the app, that the
+  bytes each signature covers are unchanged and that the signature
+  matches its certificate, and reads the timestamps. Whether the certificate
+  comes from a trusted authority and whether it was revoked is asked of
+  Windows and the issuers online (needs the Windows version). Windows doesn't
+  trust every authority on the EU Trusted List, so a valid EU signature or
+  timestamp can show a warning there; Acrobat Reader and VALIDe also check that
+  list. **Save the version it signed** saves the document exactly as it was
+  when that signature was made.
 - **Several signatures:** open a signed PDF and sign it again, without changing
   its pages: your signature is added after the existing ones (as an incremental
   update) and they all stay valid. The Save dialog says when that's the case. A
@@ -102,10 +137,13 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   put it there yourself.
 - Any other change (reordering, rotating, deleting or adding pages, page
   numbers, new properties) makes a new PDF, which can't carry the signatures of
-  the original. PDF Tool warns you before signing, and when you open a signed
-  PDF. Saving a signed PDF without changes keeps it exactly as it is.
+  the original. PDF Tool warns you as soon as you change the pages of a signed
+  PDF (once per file; **Undo it** reverts the change), when you open one, and
+  before signing. Saving a signed PDF without changes keeps it exactly as it
+  is.
 - A PDF certified against any change (a certification signature that allows
-  none) can't take another signature.
+  none) can't take another signature, and a certified PDF can't get new
+  signature fields.
 
 ## For developers
 
@@ -142,7 +180,14 @@ app/                   the web app itself
   js/sources.js        opening PDFs and images
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
-  js/sign.js           digital signatures: incremental update, stamp, byte range
+  js/sign.js           digital signatures: incremental updates, stamp, byte range,
+                       long-term validation data, document timestamp, certification,
+                       signature fields for others
+  js/verify.js         checking signatures: hashes, signature maths, timestamps
+  js/der.js            the ASN.1 reader verify.js uses
+  js/signatures.js     the Signatures panel
+  js/stamp-image.js    the stamp's picture (an image file, or drawn)
+  js/guard.js          the warning before editing a signed PDF
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/lifeline.js       tells the desktop launcher which windows are open
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1
@@ -150,9 +195,11 @@ app/                   the web app itself
 packaging/
   launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window,
                        exits when the last window closes
-  signing.cs           lists Windows certificates (incl. DNIe) and creates the
-                       CMS signatures; built into PDF Tool.exe, and loaded by
-                       server.py through PowerShell when run from source
+  signing.cs           lists Windows certificates (incl. DNIe), creates the CMS
+                       signatures, gets timestamps, collects OCSP/CRL validation
+                       data and checks trust and revocation; built into
+                       PDF Tool.exe, and loaded by server.py through PowerShell
+                       when run from source
   installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
   app.manifest         runs without admin rights; DPI aware
   pdftool.ico, logo.png

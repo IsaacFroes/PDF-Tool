@@ -6,6 +6,8 @@ import { loadFiles } from './sources.js';
 import { toast, withBusy, showMenu, confirmDialog, promptDialog } from './ui.js';
 import { openSaveDialog, openSplitDialog, openImagesDialog, openPreview, openHelp, extractSelected } from './dialogs.js';
 import { DEFAULT_IMAGE_LAYOUT } from './geometry.js';
+import { openSignatures } from './signatures.js';
+import './guard.js';
 import './lifeline.js';
 
 const grid = $('#grid');
@@ -191,7 +193,7 @@ function renderFileList() {
   const counts = new Map();
   for (const p of state.pages) if (p.sourceId) counts.set(p.sourceId, (counts.get(p.sourceId) ?? 0) + 1);
   const sources = [...state.sources.values()].filter((s) => counts.has(s.id));
-  const key = sources.map((s) => `${s.id}:${counts.get(s.id)}`).join('|');
+  const key = sources.map((s) => `${s.id}:${counts.get(s.id)}:${s.signatures?.count ?? 0}`).join('|');
   if (key === fileListKey) return;
   fileListKey = key;
 
@@ -203,13 +205,24 @@ function renderFileList() {
     li.className = 'file-item';
     li.style.setProperty('--c', src.color);
     li.title = `${src.name}\nClick to select its pages`;
-    li.innerHTML = `<span class="swatch"></span><div style="min-width:0"><div class="name"></div><div class="sub"></div></div>
+    const signed = (src.signatures?.count ?? 0) + (src.signatures?.timestamps ?? 0);
+    li.innerHTML = `<span class="swatch"></span><div style="min-width:0"><div class="name"></div><div class="sub"></div>${
+      signed ? '<button type="button" class="sig-badge" title="Check its signatures"><svg class="icon"><use href="#i-shield"/></svg><span></span></button>' : ''}</div>
       <button type="button" class="icon-btn" aria-label="Remove this file's pages" title="Remove this file's pages"><svg class="icon"><use href="#i-x"/></svg></button>`;
     li.querySelector('.name').textContent = src.name;
     li.querySelector('.sub').textContent =
       src.kind === 'image' ? (n > 1 ? `Image · used ${n} times` : 'Image') :
       `${n === src.pageCount ? plural(n, 'page') : `${n} of ${src.pageCount} pages`}${src.raster ? ' · as images' : ''}`;
+    const badge = li.querySelector('.sig-badge span');
+    if (badge) {
+      const n = src.signatures.count;
+      badge.textContent = n ? (n === 1 ? '1 signature' : `${n} signatures`) : 'Timestamped';
+    }
     li.addEventListener('click', (e) => {
+      if (e.target.closest('.sig-badge')) {
+        openSignatures(src);
+        return;
+      }
       if (e.target.closest('button')) {
         actions.removeSource(src.id);
         toast(`Removed ${src.name}`, { action: { label: 'Undo', run: undo } });

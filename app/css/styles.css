@@ -758,6 +758,51 @@ select:disabled { opacity: 0.5; }
 .stamp-show legend { padding: 0; margin-bottom: 4px; }
 .field > .checkbox { padding: 0; font-size: 12.5px; font-weight: 550; color: var(--text-2); }
 
+/* The stamp's picture */
+.stamp-image { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.stamp-image-thumb { display: grid; place-items: center; width: 96px; height: 40px; padding: 3px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: #fff; }
+.stamp-image-thumb img { max-width: 100%; max-height: 100%; }
+.stamp-image-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.checkbox:has(input:disabled) { color: var(--text-3); }
+#certify-row select { max-width: 100%; }
+
+/* Signature fields for others */
+.others-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.others-list li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; }
+.others-list .others-name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.others-list .muted { flex: 1; color: var(--text-3); }
+.others-list .icon-btn { width: 26px; height: 26px; }
+.others-add { display: flex; gap: 8px; }
+.others-add input { flex: 1; min-width: 0; }
+
+/* Drawing a signature */
+.draw-pad { display: block; width: 100%; aspect-ratio: 3 / 1; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: #fff; touch-action: none; cursor: crosshair; }
+#dlg-draw footer #draw-clear { margin-right: auto; }
+
+/* Signatures in a PDF */
+.dialog.sigs { width: min(620px, calc(100vw - 32px)); }
+.sig-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.sig-item { --tone: var(--text-3); padding: 12px 14px; border: 1px solid var(--border); border-left: 4px solid var(--tone); border-radius: var(--radius); }
+.sig-item.valid { --tone: var(--success); }
+.sig-item.warning { --tone: #d18a00; }
+.sig-item.invalid { --tone: var(--danger); }
+.sig-head { display: flex; align-items: center; gap: 10px; }
+.sig-head > div { flex: 1; min-width: 0; }
+.sig-icon { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
+.sig-icon .icon { width: 16px; height: 16px; }
+.sig-who { color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
+.sig-checking { color: var(--text-3); font-size: 12.5px; }
+.sig-notes { margin: 10px 0 0; padding: 0 0 0 18px; font-size: 13px; }
+.sig-notes li.problem { color: var(--danger); }
+.sig-notes li.warning { color: var(--text-2); }
+.sig-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 10px 0 0; font-size: 13px; }
+.sig-facts dt { color: var(--text-3); }
+.sig-facts dd { margin: 0; overflow-wrap: anywhere; }
+.sig-version { margin-top: 10px; }
+.sig-badge { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; padding: 1px 7px 1px 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--success); font: inherit; font-size: 11.5px; cursor: pointer; }
+.sig-badge:hover { border-color: var(--success); }
+.sig-badge .icon { width: 13px; height: 13px; }
+
 /* Placing the signature */
 .dialog.place { width: min(780px, calc(100vw - 32px)); }
 .place-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

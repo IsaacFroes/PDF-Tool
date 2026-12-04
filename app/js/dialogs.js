@@ -5,9 +5,10 @@ import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
 import {
   listCertificates, openCertificateFile, checkCertificate, signPdf, isCardSigner, removeSignatureFields, emptySignatureFields,
-  signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
+  addSignatureFields, signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
 } from './sign.js';
 import { renderPage } from './render.js';
+import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
 import { visualSize } from './geometry.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
 import {
@@ -65,6 +66,7 @@ export function openSaveDialog({ sign = false } = {}) {
   $('#pn-size').value = p.pnSize;
   setScopeControls('save');
   openSignOptions(sign);
+  renderOthers();
   saveDlg.showModal();
   const name = $('#save-name');
   name.focus();
@@ -89,10 +91,15 @@ saveForm.addEventListener('submit', async (e) => {
     author: $('#meta-author').value.trim(),
     pageNumbers: pn.pnOn ? { format: pn.pnFormat, position: pn.pnPos, start: pn.pnStart, size: pn.pnSize } : null,
   };
+  showOthersError(null);
+  const fields = othersForSave(pages);
   let signing = null;
   if ($('#sign-on').checked) {
-    signing = await prepareSigning(pages, options);
+    signing = await prepareSigning(pages, options, fields);
     if (!signing) return; // the problem is shown in the dialog
+  } else if (fields.length && unchangedSource(pages, options)?.signatures.certified) {
+    showOthersError('This PDF is certified, which doesn’t allow adding signature fields to it.');
+    return;
   }
   let handle;
   try {
@@ -101,18 +108,25 @@ saveForm.addEventListener('submit', async (e) => {
     return; // picker cancelled: leave the dialog open
   }
   saveDlg.close('ok');
-  const saved = await savePdf(pages, name, handle, options, signing);
+  const saved = await savePdf(pages, name, handle, options, signing, signing ? [] : fields);
   if (saved && all) state.dirty = false;
 });
 
-/** Create the PDF and save it. signing: { signer, options } to sign it first. */
-async function savePdf(pages, name, handle, options = {}, signing = null) {
+/**
+ * Create the PDF and save it. signing: { signer, options } to sign it first;
+ * fields: empty signature fields to add when not signing (see signPdf).
+ */
+async function savePdf(pages, name, handle, options = {}, signing = null, fields = []) {
+  const notes = [];
   try {
     const bytes = await withBusy(`Creating ${name}…`, async (progress) => {
       // A PDF saved or signed as it is keeps everything in it, its signatures included.
       const original = unchangedSource(pages, options);
       const kept = original && (signing || original.signatures.count) ? await readSource(original) : null;
-      if (!signing) return kept ?? buildPdf(pages, { ...options, onProgress: progress });
+      if (!signing) {
+        const made = kept ?? (await buildPdf(pages, { ...options, onProgress: progress }));
+        return fields.length ? addSignatureFields(made, fields) : made;
+      }
       let base = kept;
       if (!base) {
         const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
@@ -122,6 +136,7 @@ async function savePdf(pages, name, handle, options = {}, signing = null) {
       progress(0.9, isCardSigner(signing.signer) ? 'Signing with your card… If Windows asks for your PIN, enter it in its window.' : 'Signing…');
       return signPdf(base, signing.signer, {
         ...signing.options,
+        onNote: (message) => notes.push(message),
         onTimestampError: (message) =>
           confirmDialog({
             title: 'No timestamp',
@@ -135,6 +150,7 @@ async function savePdf(pages, name, handle, options = {}, signing = null) {
     else downloadBlob(blob, name);
     const what = signing ? 'Signed and saved' : 'Saved';
     toast(`${what} ${handle?.name ?? name} · ${plural(pages.length, 'page')} · ${formatBytes(blob.size)}`, { type: 'success' });
+    for (const note of notes) toast(note, { timeout: 15000 });
     return true;
   } catch (err) {
     if (err?.code === 'cancelled') toast('Signing was cancelled, so the PDF was not saved.');
@@ -168,7 +184,7 @@ async function readSource(source) {
 
 // ---- Digital signature (part of the Save dialog) ----
 
-const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA };
+const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA, ltv: true };
 const signEls = {
   on: $('#sign-on'),
   group: $('#sign-group'),
@@ -184,6 +200,15 @@ const signEls = {
   placeOpen: $('#place-open'),
   tsaOn: $('#tsa-on'),
   tsa: $('#tsa-url'),
+  ltv: $('#ltv-on'),
+  certifyRow: $('#certify-row'),
+  certify: $('#sign-certify'),
+  imageOn: $('#stamp-image-on'),
+  imageThumb: $('#stamp-image-thumb'),
+  imageChoose: $('#stamp-image-choose'),
+  imageDraw: $('#stamp-image-draw'),
+  imageRemove: $('#stamp-image-remove'),
+  imageFile: $('#stamp-image-file'),
   summary: $('#place-summary'),
   show: [...saveForm.querySelectorAll('input[name="stamp-show"]')],
   reason: $('#sign-reason'),
@@ -206,6 +231,8 @@ function openSignOptions(sign) {
   signEls.location.value = p.location;
   signEls.tsaOn.checked = p.tsaOn;
   signEls.tsa.value = p.tsa || DEFAULT_TSA;
+  signEls.ltv.checked = p.ltv ?? true;
+  signEls.certify.value = '0'; // a choice for each document, not one to remember
   signEls.password.value = '';
   showSignError(null);
   // Look again each time: a card may have been inserted since.
@@ -223,6 +250,8 @@ function syncSignControls() {
   if (on) {
     updateSignNote();
     updateFieldChoice();
+    updateImageControls();
+    updateCertifyChoice();
     updateStampPreview();
   }
   if (on && certs.status === 'idle') loadCertificates();
@@ -246,6 +275,54 @@ const formChanges = () => ({
   pageNumbers: $('#pn-on').checked,
   title: $('#meta-title').value.trim(),
   author: $('#meta-author').value.trim(),
+});
+
+/** The stamp's picture, when it has one and it's ticked: { url, width, height }. */
+const chosenImage = () => (signEls.imageOn.checked ? stampImage() : null);
+
+function updateImageControls() {
+  const image = stampImage();
+  signEls.imageThumb.hidden = !image;
+  if (image) signEls.imageThumb.querySelector('img').src = image.url;
+  signEls.imageRemove.hidden = !image;
+  signEls.imageOn.disabled = !image;
+  signEls.imageChoose.lastChild.textContent = image ? 'Another image…' : 'Choose image…';
+}
+
+/** Only the first signature of a document can certify it. */
+function updateCertifyChoice() {
+  const original = unchangedSource(pagesToSave(), formChanges());
+  const signed = Boolean(original?.signatures.count || original?.signatures.certified);
+  signEls.certifyRow.hidden = signed;
+  if (signed) signEls.certify.value = '0';
+}
+
+/** After a new picture: show it on the stamp, and remember that. */
+function pictureChanged() {
+  signEls.imageOn.checked = Boolean(stampImage());
+  prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
+  showSignError(null);
+  syncSignControls();
+}
+
+signEls.imageChoose.addEventListener('click', () => signEls.imageFile.click());
+signEls.imageFile.addEventListener('change', async () => {
+  const file = signEls.imageFile.files[0];
+  signEls.imageFile.value = '';
+  if (!file) return;
+  try {
+    await useImageFile(file);
+    pictureChanged();
+  } catch (err) {
+    showSignError(err.message);
+  }
+});
+signEls.imageDraw.addEventListener('click', async () => {
+  if (await drawStampImage()) pictureChanged();
+});
+signEls.imageRemove.addEventListener('click', () => {
+  clearStampImage();
+  pictureChanged();
 });
 
 /** Say what happens to signatures already in the PDF. */
@@ -313,13 +390,14 @@ function updateStampPreview() {
   const where = field ? { ...field, index: field.page, how: 'field' } : resolvePlacement(pages);
   signEls.preview.disabled = Boolean(field);
   signEls.placeOpen.hidden = Boolean(field);
-  const layout = stampLayout(previewItems(), where.w, where.h);
+  const image = chosenImage();
+  const layout = stampLayout(previewItems(), where.w, where.h, image);
   const room = [(signEls.preview.clientWidth || 220) - 18, (signEls.preview.clientHeight || 96) - 18];
   const k = Math.min(room[0] / where.w, room[1] / where.h);
   svg.setAttribute('viewBox', `0 0 ${where.w} ${where.h}`);
   svg.setAttribute('width', Math.round(where.w * k));
   svg.setAttribute('height', Math.round(where.h * k));
-  svg.innerHTML = stampSvg(layout);
+  svg.innerHTML = stampSvg(layout, image?.url);
   const how =
     where.how === 'field' ? `, in the field “${field.name}”` :
     where.covers ? ', over another signature’s stamp' :
@@ -430,13 +508,17 @@ function renderCertificates() {
 }
 
 /** Check the signature settings. Resolves to { signer, options }, or null after showing what's wrong. */
-async function prepareSigning(pages, saveOptions) {
+async function prepareSigning(pages, saveOptions, fields = []) {
   showSignError(null);
   if (certs.status === 'loading') return failSigning('Wait a moment: PDF Tool is still looking for certificates.');
   if (certs.status === 'unsupported') return failSigning(certs.message);
   const choice = chosenCertificate();
   if (!choice) return failSigning('Choose the certificate to sign with.');
-  if (!previewItems().length) return failSigning('Choose at least one thing for the stamp to show.');
+  if (!previewItems().length && !chosenImage()) return failSigning('Choose at least one thing for the stamp to show.');
+  const certify = signEls.certifyRow.hidden ? 0 : Number(signEls.certify.value) || 0;
+  if (certify === 1 && fields.length) {
+    return failSigning('A certification that allows no changes leaves no room for the signature fields you added for others. Choose another kind of certification, or remove the fields.');
+  }
   const original = unchangedSource(pages, saveOptions);
   if (original?.signatures.locked) {
     return failSigning(`“${original.name}” was certified so that it can’t be changed, so it can’t take another signature.`);
@@ -489,6 +571,10 @@ async function prepareSigning(pages, saveOptions) {
     reason: signEls.reason.value.trim(),
     location: signEls.location.value.trim(),
     tsa: signEls.tsaOn.checked ? tsa : '',
+    ltv: signEls.ltv.checked,
+    certify,
+    fields,
+    image: chosenImage() ? stampImageForSigning() : null,
   };
   // Next time, start from everything used this time (a field is the document's, not a place to remember).
   const saved = prefs.get('sign', SIGN_DEFAULTS);
@@ -500,6 +586,7 @@ async function prepareSigning(pages, saveOptions) {
     place: where ? rememberedPlace(where, pages.length) : saved.place,
     tsaOn: signEls.tsaOn.checked,
     tsa: tsa || DEFAULT_TSA,
+    ltv: signEls.ltv.checked,
   });
   return { signer, options };
 }
@@ -531,6 +618,7 @@ signEls.on.addEventListener('change', () => {
 // The pages being saved, page numbers and properties decide whether the
 // signatures already in a PDF can be kept; the stamp's details change its preview.
 saveForm.addEventListener('input', (e) => {
+  if (e.target.name === 'save-scope') renderOthers();
   if (e.target.name === 'stamp-show') prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
   if (signEls.on.checked && e.target.name !== 'sign-cert') syncSignControls();
 });
@@ -549,6 +637,8 @@ saveDlg.addEventListener('close', () => {
 
 const placeEls = {
   dlg: $('#dlg-place'),
+  title: $('#place-title'),
+  hint: $('#place-hint'),
   stage: $('#place-stage'),
   sheet: $('#place-sheet'),
   box: $('#place-box'),
@@ -598,11 +688,21 @@ function resolvePlacement(pages) {
 /** A place to remember: the spot, and the page (as "the last one" when it was). */
 const rememberedPlace = ({ index, w, h, fx, fy }, count) => ({ w, h, fx, fy, page: index, last: index === count - 1 });
 
-function openPlacement() {
+/** Place the signature's stamp, or with field (its name), a signature field for someone else. */
+function openPlacement(field = null) {
   const pages = pagesToSave();
   if (!pages.length) return;
-  const where = resolvePlacement(pages);
-  placing = { pages, index: where.index, spot: where, items: previewItems() };
+  if (field) {
+    // A new field starts at the bottom left, where the signer's own stamp usually isn't.
+    placing = { field, pages, index: pages.length - 1, spot: { w: 180, h: 56, fx: 0.06, fy: 0.97 }, items: [] };
+    placeEls.title.textContent = `Place the field “${field}”`;
+    placeEls.hint.textContent = 'Drag the box to where the other person should sign, or click the page. Drag its edges or corners to change its size.';
+  } else {
+    const where = resolvePlacement(pages);
+    placing = { pages, index: where.index, spot: where, items: previewItems(), image: chosenImage() };
+    placeEls.title.textContent = 'Place the signature';
+    placeEls.hint.textContent = 'Drag the signature to where it should go, or click the page. Drag its edges or corners to change its size: the text adjusts to fit.';
+  }
   placeEls.dlg.showModal();
   showPlacementPage();
   placeEls.box.focus();
@@ -658,7 +758,7 @@ function updatePlacementBox() {
   });
   placeEls.svg.setAttribute('viewBox', `0 0 ${p.w} ${p.h}`);
   placeEls.svg.setAttribute('preserveAspectRatio', 'none');
-  placeEls.svg.innerHTML = stampSvg(stampLayout(p.items, p.w, p.h));
+  placeEls.svg.innerHTML = p.field ? fieldSvg(p.w, p.h, p.field) : stampSvg(stampLayout(p.items, p.w, p.h, p.image), p.image?.url);
 }
 
 let drag = null;
@@ -758,7 +858,14 @@ placeEls.next.addEventListener('click', () => placementStep(1));
 
 placeForm.addEventListener('submit', (e) => {
   e.preventDefault();
-  const { pages, index, spot } = placing;
+  const { pages, index, spot, field } = placing;
+  if (field) {
+    others.push({ id: ++othersCount, name: field, pageId: pages[index].id, ...spot });
+    othersEls.name.value = '';
+    placeEls.dlg.close('ok');
+    renderOthers();
+    return;
+  }
   placement = { pageId: pages[index].id, ...spot };
   prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), place: rememberedPlace({ index, ...spot }, pages.length) });
   placeEls.dlg.close('ok');
@@ -772,8 +879,84 @@ placeEls.dlg.addEventListener('close', () => {
   placeEls.sheet.querySelector('canvas')?.remove();
   placeEls.svg.replaceChildren();
 });
-$('#place-open').addEventListener('click', openPlacement);
-signEls.preview.addEventListener('click', openPlacement);
+$('#place-open').addEventListener('click', () => openPlacement());
+signEls.preview.addEventListener('click', () => openPlacement());
+
+/** How an empty signature field looks: a dashed frame with its name. */
+function fieldSvg(w, h, name) {
+  const size = clamp(Math.min(h * 0.2, 8), 3, 8);
+  return (
+    `<rect x="0.3" y="0.3" width="${w - 0.6}" height="${h - 0.6}" fill="rgba(47,111,237,0.06)" stroke="#8c99ad" stroke-width="0.6" stroke-dasharray="3 2"/>` +
+    `<text x="${Math.min(4, w * 0.05)}" y="${Math.min(3, h * 0.08) + size * 0.8}" font-size="${size}" fill="#737f94">${escapeHtml(name)}</text>`
+  );
+}
+
+// ---- Signature fields for others (part of the Save dialog) ----
+
+const othersEls = {
+  group: $('#others-group'),
+  list: $('#others-list'),
+  name: $('#others-name'),
+  add: $('#others-add'),
+  error: $('#others-error'),
+};
+let others = []; // [{ id, name, pageId, w, h, fx, fy }] added in this session
+let othersCount = 0;
+
+/** The fields on the pages being saved, as signPdf takes them. */
+function othersForSave(pages) {
+  return others.flatMap(({ name, pageId, w, h, fx, fy }) => {
+    const page = pages.findIndex((p) => p.id === pageId);
+    return page >= 0 ? [{ name, page, w, h, fx, fy }] : [];
+  });
+}
+
+function renderOthers() {
+  const pages = pagesToSave();
+  others = others.filter((f) => state.pages.some((p) => p.id === f.pageId));
+  othersEls.list.replaceChildren(
+    ...others.map((f) => {
+      const li = document.createElement('li');
+      const page = pages.findIndex((p) => p.id === f.pageId);
+      li.innerHTML = '<span class="others-name"></span><span class="muted"></span><button class="icon-btn" type="button" aria-label="Remove this field" title="Remove this field"><svg class="icon"><use href="#i-x"/></svg></button>';
+      li.querySelector('.others-name').textContent = `“${f.name}”`;
+      li.querySelector('.muted').textContent = page >= 0 ? `page ${page + 1}` : 'on a page not being saved';
+      li.querySelector('button').addEventListener('click', () => {
+        others = others.filter((o) => o !== f);
+        renderOthers();
+      });
+      return li;
+    }),
+  );
+  othersEls.list.hidden = !others.length;
+  othersEls.group.querySelector('summary').textContent = others.length ? `Signature fields for others (${others.length})` : 'Signature fields for others';
+}
+
+function showOthersError(message) {
+  othersEls.error.hidden = !message;
+  othersEls.error.textContent = message ?? '';
+  if (message) {
+    othersEls.group.open = true;
+    othersEls.error.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function addOther() {
+  showOthersError(null);
+  const name = othersEls.name.value.replace(/\s+/g, ' ').replace(/\./g, '').trim() || `Signature ${others.length + 2}`;
+  if (others.some((f) => f.name.toLowerCase() === name.toLowerCase())) {
+    showOthersError(`There is already a field called “${name}”. Give each field its own name.`);
+    return;
+  }
+  openPlacement(name);
+}
+othersEls.add.addEventListener('click', addOther);
+othersEls.name.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  addOther();
+});
+saveDlg.addEventListener('close', () => showOthersError(null));
 window.addEventListener('resize', () => {
   if (placing) showPlacementPage();
 });

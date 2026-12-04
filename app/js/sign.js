@@ -12,12 +12,15 @@
 // card such as the Spanish DNIe, or a .pfx/.p12 file. It can also check that
 // the certificate isn't revoked, and get the signature timestamped by a
 // timestamp authority (PAdES B-T), which receives only a hash of the signature.
+// For long-term validation (PAdES B-LT and B-LTA), two more updates follow the
+// signature: the certificates and revocation answers that let it be checked
+// years later, then a timestamp of the whole document.
 
 import {
   PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef,
   PDFString, PDFTrailer, PDFTrailerDict, StandardFontEmbedder, StandardFonts,
 } from '../vendor/pdf-lib.esm.min.js';
-import { clamp, escapeHtml, normAngle } from './util.js';
+import { canvasToBlob, clamp, escapeHtml, normAngle } from './util.js';
 
 /** Room reserved in the PDF for the signature (a CMS structure with the certificate chain), in bytes. */
 const RESERVE = { plain: 16384, timestamped: 24576 };
@@ -72,6 +75,9 @@ async function call(action, fields = {}) {
   return data;
 }
 
+/** Ask the helper directly (see verify.js). */
+export const callHelper = (action, fields) => call(action, fields);
+
 /** The person's certificates that can sign: [{ id, name, serialNumber, issuer, notBefore, notAfter, kind, purpose }]. */
 export async function listCertificates() {
   const { certificates } = await call('certs');
@@ -98,12 +104,13 @@ export function checkCertificate(signer) {
 // ---- Signatures already in a PDF ----
 
 /**
- * The signatures in a pdf-lib document: how many signature fields are signed,
- * and whether a certification signature forbids any further change (DocMDP
- * level 1), which another signature would break.
+ * The signatures in a pdf-lib document: how many signature fields are signed
+ * (document timestamps aside), whether it was certified (certified: the changes
+ * its certification allows, 1 to 3, or 0), and whether that certification
+ * forbids any change (level 1), which another signature would break.
  */
 export function signatureInfo(doc) {
-  const info = { count: 0, locked: false };
+  const info = { count: 0, timestamps: 0, locked: false, certified: 0 };
   try {
     const form = doc.catalog.lookupMaybe(PDFName.of('AcroForm'), PDFDict);
     const visit = (fields, depth) => {
@@ -111,7 +118,11 @@ export function signatureInfo(doc) {
       for (let i = 0; i < fields.size(); i++) {
         const field = fields.lookup(i);
         if (!(field instanceof PDFDict)) continue;
-        if (isSignatureField(field) && field.lookup(PDFName.of('V')) instanceof PDFDict) info.count++;
+        const value = field.lookup(PDFName.of('V'));
+        if (isSignatureField(field) && value instanceof PDFDict) {
+          if (value.lookup(PDFName.of('Type')) === PDFName.of('DocTimeStamp')) info.timestamps++;
+          else info.count++;
+        }
         visit(field.lookup(PDFName.of('Kids')), depth + 1);
       }
     };
@@ -121,7 +132,9 @@ export function signatureInfo(doc) {
     const references = certification?.lookupMaybe(PDFName.of('Reference'), PDFArray);
     for (let i = 0; i < (references?.size() ?? 0); i++) {
       const params = references.lookup(i, PDFDict).lookupMaybe(PDFName.of('TransformParams'), PDFDict);
-      if (params?.lookupMaybe(PDFName.of('P'), PDFNumber)?.asNumber() === 1) info.locked = true;
+      const level = params?.lookupMaybe(PDFName.of('P'), PDFNumber)?.asNumber() ?? 2;
+      info.certified = level;
+      if (level === 1) info.locked = true;
     }
   } catch {
     /* an unusual form structure: report what was found */
@@ -271,23 +284,28 @@ function isSignatureField(dict) {
  *          emptySignatureFields), or else
  *   place: { page, w, h, fx, fy }  where a new stamp goes (see fitSpot)
  *   show: which details the stamp shows (see STAMP_DEFAULTS)
+ *   image: { bytes, width, height } of a PNG for the stamp (a handwritten
+ *          signature or a logo), shown when show.image
  *   reason, location: optional text stored with the signature
+ *   certify: 1, 2 or 3 to certify the document, allowing no changes, filling in
+ *          forms and signing, or also comments; 0 for an ordinary signature
+ *   fields: empty signature fields to add for other people, [{ name, page, w, h, fx, fy }]
  *   tsa: address of a timestamp authority, to timestamp the signature
+ *   ltv: add what's needed to check the signature years later (PAdES B-LT, and
+ *          B-LTA with a timestamp)
  *   onTimestampError(message): when the timestamp fails; resolves to true to
  *          save the signature without one, false to cancel
+ *   onNote(message): something that didn't work out but didn't stop the signing
  */
 export async function signPdf(bytes, signer, options) {
-  const { place = null, field = null, show = STAMP_DEFAULTS, reason = '', location = '', tsa = '', onTimestampError = null } = options;
+  const {
+    place = null, field = null, show = STAMP_DEFAULTS, image = null, reason = '', location = '', certify = 0, fields = [],
+    tsa = '', ltv = false, onTimestampError = null, onNote = null,
+  } = options;
   const date = new Date();
   const reserve = tsa ? RESERVE.timestamped : RESERVE.plain;
-  const previous = lastCrossReference(bytes);
-  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
-  const { context } = doc;
-  // New objects are numbered after every object of the PDF, including the
-  // object and cross-reference streams pdf-lib doesn't keep.
-  context.largestObjectNumber = Math.max(context.largestObjectNumber, previous.size - 1);
-  const firstNew = context.largestObjectNumber + 1;
-  const changed = new Set(); // refs of existing objects the update rewrites
+  const update = await openUpdate(bytes);
+  const { doc, context, changed } = update;
 
   const pages = doc.getPages();
   const target = field ? emptySignatureFields(doc).find((f) => f.ref[0] === field[0] && f.ref[1] === field[1]) : null;
@@ -298,37 +316,138 @@ export async function signPdf(bytes, signer, options) {
     const [vw, vh] = viewSize(page);
     spot = { w: target.w, h: target.h, fx: vw > target.w ? target.x / (vw - target.w) : 0, fy: vh > target.h ? target.y / (vh - target.h) : 0 };
   }
-  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), spot.w, spot.h);
-  const stamp = drawStamp(context, page, layout, spot);
-  const signature = addSignature(context, signer, { reason, location, date, reserve });
+  const picture = show.image && image?.bytes ? image : null;
+  const layout = stampLayout(stampItems(signer, { show, reason, location, date }), spot.w, spot.h, picture);
+  const stamp = await drawStamp(doc, page, layout, spot, picture);
+  const signature = addSignature(context, signer, { reason, location, date, reserve, certify });
+  if (certify) certifyDocument(doc, changed, signature);
   if (target) fillSignatureField(doc, changed, page, target, stamp, signature);
   else addSignatureField(doc, changed, page, stamp, signature);
+  for (const extra of fields) addEmptyField(doc, changed, extra);
 
+  const out = finishUpdate(bytes, update);
+  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
+  const digest = await digestAround(out, contentsStart, contentsEnd);
+  const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
+  if (tsa) request.tsa = tsa;
+  const { cms, timestampError } = await call('sign', request);
+  if (timestampError && !(await onTimestampError?.(timestampError))) throw new SignError('cancelled', MESSAGES.cancelled);
+  writeContents(out, contentsStart, cms, reserve);
+  if (!ltv) return out;
+
+  // Long-term validation: the certificates and revocation answers, then a timestamp of it all.
+  let result = out;
+  try {
+    const data = await call('validation', { cms });
+    result = await addValidationData(out, data);
+    if (data.missing?.length) {
+      onNote?.(`Saved with long-term validation data, but without the revocation status of ${data.missing.join(', ')}, which couldn’t be fetched.`);
+    }
+  } catch (err) {
+    onNote?.(`Saved without long-term validation data: ${err.message}`);
+    return out;
+  }
+  if (tsa && !timestampError) {
+    try {
+      result = await addDocumentTimestamp(result, tsa);
+    } catch (err) {
+      onNote?.(`Saved with long-term validation data, but without its document timestamp: ${err.message}`);
+    }
+  }
+  return result;
+}
+
+/**
+ * Add empty signature fields for other people to sign in, as an update after
+ * the PDF's bytes, which keeps any signature it has. fields: [{ name, page, w, h, fx, fy }].
+ */
+export async function addSignatureFields(bytes, fields) {
+  const update = await openUpdate(bytes);
+  for (const field of fields) addEmptyField(update.doc, update.changed, field);
+  return finishUpdate(bytes, update);
+}
+
+/** The PDF read for an update: new objects are numbered after all of its own. */
+async function openUpdate(bytes) {
+  const previous = lastCrossReference(bytes);
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const { context } = doc;
+  // Including the object and cross-reference streams pdf-lib doesn't keep.
+  context.largestObjectNumber = Math.max(context.largestObjectNumber, previous.size - 1);
+  return { doc, context, previous, firstNew: context.largestObjectNumber + 1, changed: new Set() };
+}
+
+/** The PDF's bytes followed by the update. */
+function finishUpdate(bytes, { context, changed, firstNew, previous }) {
   const separator = bytes[bytes.length - 1] === 0x0a || bytes[bytes.length - 1] === 0x0d ? '' : '\n';
   const update = writeUpdate(context, changed, firstNew, previous, bytes.length + separator.length);
   const out = new Uint8Array(bytes.length + separator.length + update.length);
   out.set(bytes);
   out.set(ascii(separator), bytes.length);
   out.set(update, bytes.length + separator.length);
+  return out;
+}
 
-  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
+/** SHA-256, in hex, of everything but the signature's placeholder. */
+async function digestAround(out, contentsStart, contentsEnd) {
   const signed = new Uint8Array(out.length - (contentsEnd - contentsStart));
   signed.set(out.subarray(0, contentsStart));
   signed.set(out.subarray(contentsEnd), contentsStart);
-  const digest = toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', signed)));
+  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', signed)));
+}
 
-  const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
-  if (tsa) request.tsa = tsa;
-  const { cms, timestampError } = await call('sign', request);
-  if (timestampError && !(await onTimestampError?.(timestampError))) throw new SignError('cancelled', MESSAGES.cancelled);
-  const hex = toHex(base64ToBytes(cms));
+function writeContents(out, contentsStart, base64, reserve) {
+  const hex = toHex(base64ToBytes(base64));
   if (hex.length > reserve * 2) throw new SignError('failed', 'The signature is larger than the space reserved for it.');
   for (let i = 0; i < hex.length; i++) out[contentsStart + 1 + i] = hex.charCodeAt(i);
+}
+
+/** The Document Security Store: the certificates, OCSP answers and CRLs (base64) the helper gathered. */
+async function addValidationData(bytes, { certs = [], ocsps = [], crls = [] }) {
+  if (!certs.length && !ocsps.length && !crls.length) throw new Error('none could be fetched.');
+  const update = await openUpdate(bytes);
+  const { doc, context, changed } = update;
+  const dss = child(context, changed, { obj: doc.catalog, ref: context.trailerInfo.Root }, 'DSS', () => context.obj({}));
+  for (const [key, list] of [['Certs', certs], ['OCSPs', ocsps], ['CRLs', crls]]) {
+    if (!list.length) continue;
+    const array = child(context, changed, dss, key, () => context.obj([]));
+    for (const item of list) array.obj.push(context.register(context.flateStream(base64ToBytes(item))));
+  }
+  return finishUpdate(bytes, update);
+}
+
+/** A timestamp of the whole document, signature and validation data included (PAdES B-LTA). */
+async function addDocumentTimestamp(bytes, tsa) {
+  const reserve = RESERVE.plain;
+  const update = await openUpdate(bytes);
+  const { doc, context, changed } = update;
+  const value = context.register(
+    context.obj({
+      Type: 'DocTimeStamp',
+      Filter: 'Adobe.PPKLite',
+      SubFilter: 'ETSI.RFC3161',
+      ByteRange: [0, '**********', '**********', '**********'],
+      Contents: PDFHexString.of('0'.repeat(reserve * 2)),
+    }),
+  );
+  const form = signatureForm(doc, changed);
+  const fields = child(context, changed, form, 'Fields', () => context.obj([]));
+  const page = doc.getPages()[0];
+  const widget = context.register(
+    context.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: PDFString.of(uniqueFieldName(fields.obj, 'Timestamp')), V: value, F: 4 | 128, P: page.ref, Rect: [0, 0, 0, 0] }),
+  );
+  fields.obj.push(widget);
+  child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
+
+  const out = finishUpdate(bytes, update);
+  const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
+  const { token } = await call('timestamp', { digest: await digestAround(out, contentsStart, contentsEnd), tsa });
+  writeContents(out, contentsStart, token, reserve);
   return out;
 }
 
 /** The signature dictionary, with placeholders for the byte range and the signature. */
-function addSignature(context, signer, { reason, location, date, reserve }) {
+function addSignature(context, signer, { reason, location, date, reserve, certify }) {
   return context.register(
     context.obj({
       Type: 'Sig',
@@ -341,8 +460,57 @@ function addSignature(context, signer, { reason, location, date, reserve }) {
       Name: PDFHexString.fromText(signer.name),
       Reason: reason ? PDFHexString.fromText(reason) : undefined,
       Location: location ? PDFHexString.fromText(location) : undefined,
+      Reference: certify
+        ? [{ Type: 'SigRef', TransformMethod: 'DocMDP', TransformParams: { Type: 'TransformParams', P: certify, V: '1.2' } }]
+        : undefined,
     }),
   );
+}
+
+/** Make the signature the document's certification: the catalog's DocMDP permission. */
+function certifyDocument(doc, changed, signature) {
+  const { context, catalog } = doc;
+  const perms = child(context, changed, { obj: catalog, ref: context.trailerInfo.Root }, 'Perms', () => context.obj({}));
+  perms.obj.set(PDFName.of('DocMDP'), signature);
+}
+
+/** An empty signature field for someone else to sign in, with a light dashed frame and its name. */
+function addEmptyField(doc, changed, { name, page: index, w, h, fx, fy }) {
+  const { context } = doc;
+  const page = doc.getPages()[clamp(index, 0, doc.getPageCount() - 1)];
+  const form = signatureForm(doc, changed, 1);
+  const fields = child(context, changed, form, 'Fields', () => context.obj([]));
+  const { rect, matrix } = spotRect(page, { w, h, fx, fy });
+  const label = safeText(FONTS.regular, name);
+  const size = clamp(Math.min(h * 0.2, 8), 3, 8);
+  const ops = [
+    'q', '0.55 0.6 0.68 RG 0.6 w [3 2] 0 d', `0.3 0.3 ${num(w - 0.6)} ${num(h - 0.6)} re S`,
+    'BT', '0.45 0.5 0.58 rg', `/F1 ${num(size)} Tf`, `1 0 0 1 ${num(Math.min(4, w * 0.05))} ${num(h - size - Math.min(3, h * 0.08))} Tm`,
+    `${FONTS.regular.encodeText(fitText((t, s) => FONTS.regular.widthOfTextAtSize(t, s), label, size, Math.max(1, w - 8)))} Tj`, 'ET', 'Q',
+  ];
+  const appearance = context.register(
+    context.stream(ops.join('\n'), {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, w, h],
+      Matrix: matrix,
+      Resources: { Font: { F1: context.register(context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' })) } },
+    }),
+  );
+  const widget = context.register(
+    context.obj({
+      Type: 'Annot',
+      Subtype: 'Widget',
+      FT: 'Sig',
+      T: PDFHexString.fromText(uniqueFieldName(fields.obj, name)),
+      F: 4, // print
+      P: page.ref,
+      Rect: rect,
+      AP: { N: appearance },
+    }),
+  );
+  fields.obj.push(widget);
+  child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
 }
 
 /** A new signature field with its stamp. */
@@ -385,12 +553,12 @@ function fillSignatureField(doc, changed, page, target, stamp, signature) {
   if (!annots?.asArray().includes(widgetRef)) child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widgetRef);
 }
 
-/** The PDF's form, marked as holding signatures. */
-function signatureForm(doc, changed) {
+/** The PDF's form, marked as holding signature fields (1), and signatures that updates must keep (2). */
+function signatureForm(doc, changed, sigFlags = 3) {
   const { context, catalog } = doc;
   const form = child(context, changed, { obj: catalog, ref: context.trailerInfo.Root }, 'AcroForm', () => context.obj({}));
   const flags = form.obj.lookup(PDFName.of('SigFlags'));
-  form.obj.set(PDFName.of('SigFlags'), PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | 3));
+  form.obj.set(PDFName.of('SigFlags'), PDFNumber.of((flags instanceof PDFNumber ? flags.asNumber() : 0) | sigFlags));
   changed.add(form.ref);
   return form;
 }
@@ -414,15 +582,18 @@ function child(context, changed, holder, key, make) {
   return { obj, ref: holder.ref };
 }
 
-function uniqueFieldName(fields) {
+/** A field name not taken yet: the name asked for, else it followed by a number. Dots separate field names, so none. */
+function uniqueFieldName(fields, wanted = 'Signature') {
   const taken = new Set();
   for (let i = 0; i < fields.size(); i++) {
     const name = fields.lookup(i)?.lookup?.(PDFName.of('T'));
     if (name instanceof PDFString || name instanceof PDFHexString) taken.add(name.decodeText());
   }
+  const base = String(wanted).replace(/\./g, ' ').trim() || 'Signature';
+  if (base !== 'Signature' && base !== 'Timestamp' && !taken.has(base)) return base;
   let n = 1;
-  while (taken.has(`Signature${n}`)) n++;
-  return `Signature${n}`;
+  while (taken.has(`${base}${n}`)) n++;
+  return `${base}${n}`;
 }
 
 // ---- Writing the incremental update ----
@@ -548,7 +719,7 @@ function stampText() {
 }
 
 /** What the stamp can show, and what it shows unless the person chooses otherwise. */
-export const STAMP_DEFAULTS = { heading: true, name: true, id: true, date: true, time: true, reason: true, location: true, issuer: false };
+export const STAMP_DEFAULTS = { image: true, heading: true, name: true, id: true, date: true, time: true, reason: true, location: true, issuer: false };
 
 /** Size of a new stamp, and the smallest one, in points. */
 export const STAMP_SIZE = { w: 210, h: 58, minW: 36, minH: 14, margin: 28 };
@@ -600,24 +771,78 @@ const TEXT_SIZE = { min: 2, max: 18 }; // of the other lines, in points
 const ASCENT = 0.78; // of the font size, above the baseline
 const LINE = 1.2; // from one baseline to the next, for lines of the same size
 
+/** Writing the standard PDF fonts don't have (Greek, Cyrillic, Chinese…) is drawn by the browser, in this font. */
+const BROWSER_FONT = 'Helvetica, Arial, "Segoe UI", "Noto Sans", sans-serif';
+let measuring = null;
+
+/** How wide a line is, in points at size: in the PDF's font, or as the browser draws it. */
+function measure(line) {
+  if (!line.picture) {
+    const font = line.bold ? FONTS.bold : FONTS.regular;
+    return (text, size) => font.widthOfTextAtSize(text, size);
+  }
+  return (text, size) => {
+    measuring ??= document.createElement('canvas').getContext('2d');
+    measuring.font = `${line.bold ? 'bold ' : ''}100px ${BROWSER_FONT}`;
+    return (measuring.measureText(text).width / 100) * size;
+  };
+}
+
+function encodable(font, text) {
+  try {
+    font.encodeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Lay the stamp's text out in a box of w x h points: as large as fits, wrapping
- * lines when the box is narrow and tall. Used for the PDF and for the on-screen
- * preview, so both show the same. Returns { w, h, bar, lines } where each line
- * is { text, size, bold, x, y, width }, y being its baseline from the top.
+ * Lay the stamp out in a box of w x h points: the picture, if any (a handwritten
+ * signature or a logo, { width, height }), then the text, as large as fits,
+ * wrapping lines when the box is narrow and tall. Used for the PDF and for the
+ * on-screen preview, so both show the same. Returns { w, h, bar, lines, image }
+ * where each line is { text, size, bold, picture, x, y, width }, y being its
+ * baseline from the top, and image is the picture's { x, y, w, h } from the top.
  */
-export function stampLayout(items, w, h) {
+export function stampLayout(items, w, h, image = null) {
   const bar = clamp(w * 0.014, 1.5, 4);
   const pad = clamp(Math.min(w, h) * 0.09, 1.5, 7);
-  const left = bar + pad;
-  const room = { w: Math.max(1, w - left - pad), h: Math.max(1, h - 2 * pad) };
-  const prepared = items.map((item) => ({ ...item, text: safeText(item.bold ? FONTS.bold : FONTS.regular, item.text) }));
+  let room = { x: bar + pad, y: pad, w: Math.max(1, w - bar - 2 * pad), h: Math.max(1, h - 2 * pad) };
+  let picture = null;
+  if (image?.width > 0 && image?.height > 0) {
+    const aspect = image.width / image.height;
+    const fit = (rw, rh) => (rw / rh > aspect ? [rh * aspect, rh] : [rw, rw / aspect]);
+    if (!items.length) {
+      const [iw, ih] = fit(room.w, room.h);
+      picture = { x: room.x + (room.w - iw) / 2, y: room.y + (room.h - ih) / 2, w: iw, h: ih };
+      room = null;
+    } else if (room.w / room.h >= 2.4) {
+      // A wide stamp: the picture on the left, the text beside it.
+      const [iw, ih] = fit(room.w * 0.42, room.h);
+      picture = { x: room.x, y: room.y + (room.h - ih) / 2, w: iw, h: ih };
+      room = { ...room, x: room.x + iw + pad, w: Math.max(1, room.w - iw - pad) };
+    } else {
+      // Otherwise the picture on top, the text under it.
+      const [iw, ih] = fit(room.w, room.h * 0.5);
+      const gap = pad * 0.6;
+      picture = { x: room.x, y: room.y, w: iw, h: ih };
+      room = { ...room, y: room.y + ih + gap, h: Math.max(1, room.h - ih - gap) };
+    }
+  }
+  return { w, h, bar, lines: room ? layoutText(items, room) : [], image: picture };
+}
 
+function layoutText(items, room) {
+  const prepared = items.map((item) => {
+    const text = String(item.text).normalize('NFC').replace(/[\u0000-\u001f]+/g, ' ');
+    return { ...item, text, bold: Boolean(item.bold), picture: !encodable(item.bold ? FONTS.bold : FONTS.regular, text) };
+  });
   const set = (size, wrap) => prepared.flatMap((item) => {
-    const font = item.bold ? FONTS.bold : FONTS.regular;
+    const width = measure(item);
     const s = item.bold ? size * NAME_SCALE : size;
-    const texts = wrap ? wrapText(font, item.text, s, room.w) : [item.text];
-    return texts.map((text) => ({ text, size: s, bold: Boolean(item.bold), width: font.widthOfTextAtSize(text, s) }));
+    const texts = wrap ? wrapText(width, item.text, s, room.w) : [item.text];
+    return texts.map((text) => ({ text, size: s, bold: item.bold, picture: item.picture, width: width(text, s) }));
   });
   const fits = (lines) => blockHeight(lines) <= room.h && lines.every((l) => l.width <= room.w + 0.01);
   const largest = (wrap) => {
@@ -640,19 +865,19 @@ export function stampLayout(items, w, h) {
   else {
     // Too much for the box even at the smallest size: shorten the lines; the box cuts off the rest.
     lines = set(TEXT_SIZE.min, false).map((l) => {
-      const font = l.bold ? FONTS.bold : FONTS.regular;
-      const text = fitText(font, l.text, l.size, room.w);
-      return { ...l, text, width: font.widthOfTextAtSize(text, l.size) };
+      const width = measure(l);
+      const text = fitText(width, l.text, l.size, room.w);
+      return { ...l, text, width: width(text, l.size) };
     });
   }
 
-  let y = pad + Math.max(0, (room.h - blockHeight(lines)) / 2);
+  let y = room.y + Math.max(0, (room.h - blockHeight(lines)) / 2);
   for (const line of lines) {
     y += ASCENT * line.size;
-    Object.assign(line, { x: left, y });
+    Object.assign(line, { x: room.x, y });
     y += (LINE - ASCENT) * line.size;
   }
-  return { w, h, bar, lines };
+  return lines;
 }
 
 function blockHeight(lines) {
@@ -661,23 +886,24 @@ function blockHeight(lines) {
   return lines.reduce((sum, l) => sum + LINE * l.size, 0) - (LINE - 1) * lines.at(-1).size;
 }
 
-/** Break text into lines no wider than width, between words where possible. */
-function wrapText(font, text, size, width) {
+/** Break text into lines no wider than width, between words where possible. widthOf(text, size) measures. */
+function wrapText(widthOf, text, size, width) {
   const lines = [];
   let line = '';
   for (let word of text.split(/\s+/).filter(Boolean)) {
     const joined = line ? `${line} ${word}` : word;
-    if (font.widthOfTextAtSize(joined, size) <= width) {
+    if (widthOf(joined, size) <= width) {
       line = joined;
       continue;
     }
     if (line) lines.push(line);
     // A word too long for a line of its own is split.
-    while (word.length > 1 && font.widthOfTextAtSize(word, size) > width) {
-      let n = word.length - 1;
-      while (n > 1 && font.widthOfTextAtSize(word.slice(0, n), size) > width) n--;
-      lines.push(word.slice(0, n));
-      word = word.slice(n);
+    while ([...word].length > 1 && widthOf(word, size) > width) {
+      const chars = [...word];
+      let n = chars.length - 1;
+      while (n > 1 && widthOf(chars.slice(0, n).join(''), size) > width) n--;
+      lines.push(chars.slice(0, n).join(''));
+      word = chars.slice(n).join('');
     }
     line = word;
   }
@@ -687,14 +913,21 @@ function wrapText(font, text, size, width) {
 
 const COLORS = { bar: '#2f6fed', border: '#8c99ad', text: '#1a1c24' };
 
-/** The stamp as SVG elements for a viewBox of "0 0 w h": what drawStamp puts into the PDF. */
-export function stampSvg({ w, h, bar, lines }) {
+/**
+ * The stamp as SVG elements for a viewBox of "0 0 w h": what drawStamp puts into
+ * the PDF. imageUrl is the picture's address (a data: URL), when it has one.
+ */
+export function stampSvg({ w, h, bar, lines, image }, imageUrl = null) {
   return (
     `<rect width="${num(bar)}" height="${num(h)}" fill="${COLORS.bar}"/>` +
     `<rect x="0.3" y="0.3" width="${num(w - 0.6)}" height="${num(h - 0.6)}" fill="none" stroke="${COLORS.border}" stroke-width="0.6"/>` +
+    (image && imageUrl
+      ? `<image href="${escapeHtml(imageUrl)}" x="${num(image.x)}" y="${num(image.y)}" width="${num(image.w)}" height="${num(image.h)}" preserveAspectRatio="none"/>`
+      : '') +
     lines.map((l) =>
       `<text x="${num(l.x)}" y="${num(l.y)}" font-size="${num(l.size)}"${l.bold ? ' font-weight="bold"' : ''} fill="${COLORS.text}"` +
-      // Pin each line to its width in the PDF's font, whichever font the browser uses.
+      (l.picture ? ` font-family="${escapeHtml(BROWSER_FONT)}"` : '') +
+      // Pin each line to its width in the PDF, whichever font the browser uses.
       (l.width > 0 ? ` textLength="${num(l.width)}" lengthAdjust="spacingAndGlyphs"` : '') +
       `>${escapeHtml(l.text)}</text>`,
     ).join('')
@@ -765,26 +998,67 @@ export function spotBeside(spot, vw, vh, stamps) {
 /**
  * The stamp's appearance and where it goes on the page, which is the spot on
  * the page as it is displayed (taking the page's rotation into account).
+ * picture: the PNG of the stamp's image, { bytes }, when layout has one.
  */
-function drawStamp(context, page, layout, place) {
+async function drawStamp(doc, page, layout, place, picture) {
+  const { context } = doc;
   const { w, h, bar } = layout;
   const fonts = {
     F1: context.register(context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' })),
     F2: context.register(context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica-Bold', Encoding: 'WinAnsiEncoding' })),
   };
+  const images = {};
+  const embed = async (bytes) => {
+    const image = await doc.embedPng(bytes);
+    await image.embed();
+    const name = `Im${Object.keys(images).length}`;
+    images[name] = image.ref;
+    return name;
+  };
   const ops = [
     'q',
     '0.184 0.435 0.929 rg', `0 0 ${num(bar)} ${num(h)} re f`,
     '0.55 0.6 0.68 RG 0.6 w', `0.3 0.3 ${num(w - 0.6)} ${num(h - 0.6)} re S`,
-    'BT', '0.1 0.11 0.14 rg',
   ];
-  for (const line of layout.lines) {
-    const font = line.bold ? FONTS.bold : FONTS.regular;
-    ops.push(`/${line.bold ? 'F2' : 'F1'} ${num(line.size)} Tf`, `1 0 0 1 ${num(line.x)} ${num(h - line.y)} Tm`, `${font.encodeText(line.text)} Tj`);
+  if (layout.image && picture?.bytes) {
+    const r = layout.image;
+    ops.push('q', `${num(r.w)} 0 0 ${num(r.h)} ${num(r.x)} ${num(h - r.y - r.h)} cm`, `/${await embed(picture.bytes)} Do`, 'Q');
   }
-  ops.push('ET', 'Q');
+  const text = layout.lines.filter((l) => !l.picture);
+  if (text.length) {
+    ops.push('BT', '0.1 0.11 0.14 rg');
+    for (const line of text) {
+      const font = line.bold ? FONTS.bold : FONTS.regular;
+      ops.push(`/${line.bold ? 'F2' : 'F1'} ${num(line.size)} Tf`, `1 0 0 1 ${num(line.x)} ${num(h - line.y)} Tm`, `${font.encodeText(line.text)} Tj`);
+    }
+    ops.push('ET');
+  }
+  // Writing the standard fonts don't have, drawn by the browser into a picture.
+  for (const line of layout.lines.filter((l) => l.picture)) {
+    const shot = await textPicture(line);
+    ops.push('q', `${num(shot.w)} 0 0 ${num(shot.h)} ${num(line.x)} ${num(h - line.y - shot.descent)} cm`, `/${await embed(shot.bytes)} Do`, 'Q');
+  }
+  ops.push('Q');
 
-  // The spot on the displayed page (y from the bottom), then the same area in the page's own coordinates.
+  const { rect, matrix } = spotRect(page, place);
+  const appearance = context.register(
+    context.stream(ops.join('\n'), {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, w, h],
+      Matrix: matrix,
+      Resources: { Font: fonts, ...(Object.keys(images).length ? { XObject: images } : {}) },
+    }),
+  );
+  return { rect, appearance };
+}
+
+/**
+ * Where a spot on the page as displayed is in the page's own coordinates: its
+ * Rect, and the Matrix that turns an appearance by the page's rotation, which
+ * keeps it upright on screen (viewers scale it from its BBox to fill Rect).
+ */
+function spotRect(page, place) {
   const rot = normAngle(page.getRotation().angle);
   const box = page.getCropBox();
   const [VW, VH] = rot % 180 === 0 ? [box.width, box.height] : [box.height, box.width];
@@ -796,32 +1070,39 @@ function drawStamp(context, page, layout, place) {
   const [x1, y1] = toPage(vx, vy);
   const [x2, y2] = toPage(vx + spot.w, vy + spot.h);
   const rect = [box.x + Math.min(x1, x2), box.y + Math.min(y1, y2), box.x + Math.max(x1, x2), box.y + Math.max(y1, y2)];
-
-  // Turning the appearance by the page's rotation keeps the text upright on
-  // screen; viewers scale it from its BBox to fill rect.
   const rad = (rot * Math.PI) / 180;
   const [cos, sin] = [Math.round(Math.cos(rad)), Math.round(Math.sin(rad))];
-  const appearance = context.register(
-    context.stream(ops.join('\n'), {
-      Type: 'XObject',
-      Subtype: 'Form',
-      BBox: [0, 0, w, h],
-      Matrix: [cos, sin, -sin, cos, 0, 0],
-      Resources: { Font: fonts },
-    }),
-  );
-  return { rect, appearance };
+  return { rect, matrix: [cos, sin, -sin, cos, 0, 0] };
 }
 
-/** Shorten text with an ellipsis until it fits the width. */
-function fitText(font, text, size, width) {
-  if (font.widthOfTextAtSize(text, size) <= width) return text;
+/** A line of text as a sharp transparent PNG: { bytes, w, h, descent } in points. */
+async function textPicture(line) {
+  const scale = 8; // pixels per point: print quality at the stamp's size
+  const ascent = line.size * 0.95;
+  const descent = line.size * 0.3;
+  const w = Math.max(1, line.width + line.size * 0.1);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(w * scale);
+  canvas.height = Math.ceil((ascent + descent) * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.font = `${line.bold ? 'bold ' : ''}${line.size}px ${BROWSER_FONT}`;
+  ctx.fillStyle = COLORS.text;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(line.text, 0, ascent, line.width);
+  const blob = await canvasToBlob(canvas, 'image/png');
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), w, h: ascent + descent, descent };
+}
+
+/** Shorten text with an ellipsis until it fits the width. widthOf(text, size) measures. */
+function fitText(widthOf, text, size, width) {
+  if (widthOf(text, size) <= width) return text;
   const chars = [...text];
-  while (chars.length > 1 && font.widthOfTextAtSize(`${chars.join('').trimEnd()}…`, size) > width) chars.pop();
+  while (chars.length > 1 && widthOf(`${chars.join('').trimEnd()}…`, size) > width) chars.pop();
   return `${chars.join('').trimEnd()}…`;
 }
 
-/** The standard PDF fonts only cover Western European letters: replace anything else. */
+/** The standard PDF fonts only cover Western European letters: replace anything else (for labels). */
 function safeText(font, text) {
   let out = '';
   for (const ch of String(text).normalize('NFC').replace(/[\u0000-\u001f]+/g, ' ')) {
