@@ -220,6 +220,22 @@
             <label class="field"><span>Author</span><input id="meta-author" placeholder="Optional"></label>
           </div>
         </details>
+        <details class="group" id="protect-group">
+          <summary>Password</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="protect-on"> Require a password to open the PDF</label>
+            <div class="protect-fields" id="protect-fields" hidden>
+              <div class="row">
+                <label class="field"><span>Password</span><input type="password" id="protect-password" autocomplete="new-password" spellcheck="false"></label>
+                <label class="field"><span>Repeat the password</span><input type="password" id="protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+              </div>
+              <label class="checkbox"><input type="checkbox" id="protect-show"> Show the password</label>
+              <p class="hint">Encrypted with AES-256. Keep the password safe: without it, no one can open the PDF, not even PDF Tool.</p>
+            </div>
+            <p class="sign-note" id="protect-note" hidden></p>
+            <p class="field-error" id="protect-error" role="alert" hidden></p>
+          </div>
+        </details>
         <details class="group" id="sign-group">
           <summary>Digital signature</summary>
           <div class="group-body">
@@ -355,6 +371,22 @@
           <label class="radio"><input type="radio" name="split-out" value="zip" checked> One ZIP file</label>
           <label class="radio" data-needs-folder><input type="radio" name="split-out" value="folder"> Separate files in a folder…</label>
         </fieldset>
+        <details class="group" id="split-protect-group">
+          <summary>Password</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="split-protect-on"> Require a password to open the PDFs</label>
+            <div class="protect-fields" id="split-protect-fields" hidden>
+              <div class="row">
+                <label class="field"><span>Password</span><input type="password" id="split-protect-password" autocomplete="new-password" spellcheck="false"></label>
+                <label class="field"><span>Repeat the password</span><input type="password" id="split-protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+              </div>
+              <label class="checkbox"><input type="checkbox" id="split-protect-show"> Show the password</label>
+              <p class="hint">Each PDF is encrypted with AES-256. Keep the password safe: without it, no one can open them, not even PDF Tool.</p>
+            </div>
+            <p class="sign-note" id="split-protect-note" hidden></p>
+            <p class="field-error" id="split-protect-error" role="alert" hidden></p>
+          </div>
+        </details>
       </div>
       <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="split-ok"><svg class="icon"><use href="#i-scissors"/></svg>Split</button></footer>
     </form>

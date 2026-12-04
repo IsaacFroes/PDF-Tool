@@ -13,20 +13,21 @@ const OPTIONS = {
 };
 
 /**
- * Open a PDF for rendering. askPassword(reason) is called for protected files and
- * should resolve to the password, or null to give up (which rejects with AbortError).
+ * Open a PDF for rendering. A protected file opens with password, when it's
+ * known; otherwise askPassword(retry) is called, and should resolve to the
+ * password, or null to give up (which rejects with AbortError).
  */
-export async function openPdf(bytes, askPassword) {
+export async function openPdf(bytes, askPassword, password = undefined) {
   // pdf.js transfers the buffer to its worker, so give it a copy.
-  const task = pdfjsLib.getDocument({ ...OPTIONS, data: bytes.slice() });
+  const task = pdfjsLib.getDocument({ ...OPTIONS, data: bytes.slice(), ...(password ? { password } : {}) });
   let cancelled = false;
   task.onPassword = async (update, reason) => {
-    const password = await askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD);
-    if (password === null) {
+    const typed = await askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD);
+    if (typed === null) {
       cancelled = true;
       task.destroy();
     } else {
-      update(password);
+      update(typed);
     }
   };
   try {

@@ -20,6 +20,7 @@ import {
   PDFArray, PDFCrossRefSection, PDFCrossRefStream, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRef,
   PDFString, PDFTrailer, PDFTrailerDict, StandardFontEmbedder, StandardFonts,
 } from '../vendor/pdf-lib.esm.min.js';
+import { Crypt, readProtection, unlock, loadUnlocked } from './crypt.js';
 import { t, lang } from './i18n.js';
 import { canvasToBlob, clamp, escapeHtml, normAngle } from './util.js';
 
@@ -298,15 +299,16 @@ function isSignatureField(dict) {
  *   onTimestampError(message): when the timestamp fails; resolves to true to
  *          save the signature without one, false to cancel
  *   onNote(message): something that didn't work out but didn't stop the signing
+ *   unlockWith: for a password-protected PDF, its password or its Crypt (see crypt.js)
  */
 export async function signPdf(bytes, signer, options) {
   const {
     place = null, field = null, show = STAMP_DEFAULTS, image = null, reason = '', location = '', language = '', certify = 0, fields = [],
-    tsa = '', ltv = false, onTimestampError = null, onNote = null,
+    tsa = '', ltv = false, onTimestampError = null, onNote = null, unlockWith = '',
   } = options;
   const date = new Date();
   const reserve = tsa ? RESERVE.timestamped : RESERVE.plain;
-  const update = await openUpdate(bytes);
+  const update = await openUpdate(bytes, unlockWith);
   const { doc, context, changed } = update;
 
   const pages = doc.getPages();
@@ -327,7 +329,7 @@ export async function signPdf(bytes, signer, options) {
   else addSignatureField(doc, changed, page, stamp, signature);
   for (const extra of fields) addEmptyField(doc, changed, extra);
 
-  const out = finishUpdate(bytes, update);
+  const out = await finishUpdate(bytes, update);
   const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
   const digest = await digestAround(out, contentsStart, contentsEnd);
   const request = signer.pfx ? { digest, pfx: signer.pfx, password: signer.password } : { digest, cert: signer.id };
@@ -341,7 +343,7 @@ export async function signPdf(bytes, signer, options) {
   let result = out;
   try {
     const data = await call('validation', { cms });
-    result = await addValidationData(out, data);
+    result = await addValidationData(out, data, update.crypt);
     if (data.missing?.length) {
       onNote?.(t('Saved with long-term validation data, but without the revocation status of {names}, which couldn’t be fetched.', { names: data.missing.join(', ') }));
     }
@@ -351,7 +353,7 @@ export async function signPdf(bytes, signer, options) {
   }
   if (tsa && !timestampError) {
     try {
-      result = await addDocumentTimestamp(result, tsa);
+      result = await addDocumentTimestamp(result, tsa, update.crypt);
     } catch (err) {
       onNote?.(t('Saved with long-term validation data, but without its document timestamp: {reason}', { reason: err.message }));
     }
@@ -362,27 +364,49 @@ export async function signPdf(bytes, signer, options) {
 /**
  * Add empty signature fields for other people to sign in, as an update after
  * the PDF's bytes, which keeps any signature it has. fields: [{ name, page, w, h, fx, fy }].
+ * unlockWith: for a password-protected PDF, its password or its Crypt.
  */
-export async function addSignatureFields(bytes, fields) {
-  const update = await openUpdate(bytes);
+export async function addSignatureFields(bytes, fields, unlockWith = '') {
+  const update = await openUpdate(bytes, unlockWith);
   for (const field of fields) addEmptyField(update.doc, update.changed, field);
   return finishUpdate(bytes, update);
 }
 
-/** The PDF read for an update: new objects are numbered after all of its own. */
-async function openUpdate(bytes) {
+/**
+ * The PDF read for an update: new objects are numbered after all of its own.
+ * A password-protected PDF is decrypted with unlockWith, its password or its
+ * Crypt; what the update writes is then encrypted the same way (update.crypt).
+ */
+async function openUpdate(bytes, unlockWith = '') {
   const previous = lastCrossReference(bytes);
-  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  let doc;
+  let crypt = null;
+  try {
+    doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  } catch (err) {
+    if (!/encrypt/i.test(String(err?.message))) throw err;
+    crypt = unlockWith instanceof Crypt ? unlockWith : await unlockBytes(bytes, unlockWith);
+    doc = await loadUnlocked(bytes, crypt, { keepEncryption: true });
+  }
   const { context } = doc;
   // Including the object and cross-reference streams pdf-lib doesn't keep.
   context.largestObjectNumber = Math.max(context.largestObjectNumber, previous.size - 1);
-  return { doc, context, previous, firstNew: context.largestObjectNumber + 1, changed: new Set() };
+  return { doc, context, previous, firstNew: context.largestObjectNumber + 1, changed: new Set(), crypt };
+}
+
+/** The key to a protected PDF that can be changed with password. */
+async function unlockBytes(bytes, password) {
+  const p = await readProtection(bytes);
+  const crypt = p?.supported ? await unlock(p, password) : null;
+  if (!crypt) throw new SignError('failed', t('This PDF is password-protected, and PDF Tool can’t open it to add to it.'));
+  if (!crypt.fullAccess) throw new SignError('failed', t('This PDF is protected against changes, so nothing can be added to it.'));
+  return crypt;
 }
 
 /** The PDF's bytes followed by the update. */
-function finishUpdate(bytes, { context, changed, firstNew, previous }) {
+async function finishUpdate(bytes, { context, changed, firstNew, previous, crypt }) {
   const separator = bytes[bytes.length - 1] === 0x0a || bytes[bytes.length - 1] === 0x0d ? '' : '\n';
-  const update = writeUpdate(context, changed, firstNew, previous, bytes.length + separator.length);
+  const update = await writeUpdate(context, changed, firstNew, previous, bytes.length + separator.length, crypt);
   const out = new Uint8Array(bytes.length + separator.length + update.length);
   out.set(bytes);
   out.set(ascii(separator), bytes.length);
@@ -405,9 +429,9 @@ function writeContents(out, contentsStart, base64, reserve) {
 }
 
 /** The Document Security Store: the certificates, OCSP answers and CRLs (base64) the helper gathered. */
-async function addValidationData(bytes, { certs = [], ocsps = [], crls = [] }) {
+async function addValidationData(bytes, { certs = [], ocsps = [], crls = [] }, crypt = null) {
   if (!certs.length && !ocsps.length && !crls.length) throw new Error(t('none could be fetched.'));
-  const update = await openUpdate(bytes);
+  const update = await openUpdate(bytes, crypt ?? '');
   const { doc, context, changed } = update;
   const dss = child(context, changed, { obj: doc.catalog, ref: context.trailerInfo.Root }, 'DSS', () => context.obj({}));
   for (const [key, list] of [['Certs', certs], ['OCSPs', ocsps], ['CRLs', crls]]) {
@@ -419,9 +443,9 @@ async function addValidationData(bytes, { certs = [], ocsps = [], crls = [] }) {
 }
 
 /** A timestamp of the whole document, signature and validation data included (PAdES B-LTA). */
-async function addDocumentTimestamp(bytes, tsa) {
+async function addDocumentTimestamp(bytes, tsa, crypt = null) {
   const reserve = RESERVE.plain;
-  const update = await openUpdate(bytes);
+  const update = await openUpdate(bytes, crypt ?? '');
   const { doc, context, changed } = update;
   const value = context.register(
     context.obj({
@@ -441,7 +465,7 @@ async function addDocumentTimestamp(bytes, tsa) {
   fields.obj.push(widget);
   child(context, changed, { obj: page.node, ref: page.ref }, 'Annots', () => context.obj([])).obj.push(widget);
 
-  const out = finishUpdate(bytes, update);
+  const out = await finishUpdate(bytes, update);
   const { contentsStart, contentsEnd } = fillByteRange(out, bytes.length, reserve);
   const { token } = await call('timestamp', { digest: await digestAround(out, contentsStart, contentsEnd), tsa });
   writeContents(out, contentsStart, token, reserve);
@@ -621,8 +645,11 @@ function lastCrossReference(bytes) {
   return { offset, stream, size };
 }
 
-/** The objects the update adds or rewrites, then a cross-reference section of the same kind as the PDF's last one. */
-function writeUpdate(context, changed, firstNew, previous, start) {
+/**
+ * The objects the update adds or rewrites, then a cross-reference section of
+ * the same kind as the PDF's last one. With crypt, the objects are encrypted.
+ */
+async function writeUpdate(context, changed, firstNew, previous, start, crypt = null) {
   const all = new Set(changed);
   for (const [ref] of context.enumerateIndirectObjects()) if (ref.objectNumber >= firstNew) all.add(ref);
   const refs = [...all].sort((a, b) => a.objectNumber - b.objectNumber);
@@ -641,10 +668,14 @@ function writeUpdate(context, changed, firstNew, previous, start) {
     write(obj);
     write('\nendobj\n');
   };
-  for (const ref of refs) writeObject(ref, context.lookup(ref));
+  for (const ref of refs) {
+    const obj = context.lookup(ref);
+    writeObject(ref, crypt ? await crypt.encryptObject(ref, obj) : obj);
+  }
 
-  const { Root, Info, ID } = context.trailerInfo;
-  const trailer = (size) => ({ Size: size, Root, Info, ID, Prev: previous.offset });
+  // A protected PDF's ID is part of its key, and its Encrypt dictionary says how to open it.
+  const { Root, Info, ID, Encrypt } = context.trailerInfo;
+  const trailer = (size) => ({ Size: size, Root, Info, ID, Encrypt, Prev: previous.offset });
   if (previous.stream) {
     const ref = context.nextRef();
     const xref = PDFCrossRefStream.of(context.obj(trailer(ref.objectNumber + 1)), [], true);

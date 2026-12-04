@@ -2,6 +2,7 @@
 
 import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
+import { readProtection, unlock, loadUnlocked } from './crypt.js';
 import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { openSignatures } from './signatures.js';
@@ -44,7 +45,8 @@ export async function loadFiles(files, { imageLayout, onProgress, onError }) {
 async function loadPdf(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
 
-  // pdf-lib does the editing; it can't read encrypted files, which pdf.js can.
+  // pdf-lib does the editing. It can't read protected PDFs, so those are
+  // decrypted for it once their password is known (see crypt.js).
   let lib = null;
   let libError = null;
   try {
@@ -52,28 +54,37 @@ async function loadPdf(file) {
   } catch (err) {
     libError = err;
   }
+  const encrypted = !lib && /encrypt/i.test(String(libError?.message));
+  let protection = encrypted ? await unlockPdf(bytes, file.name) : null;
+  if (protection?.crypt) {
+    try {
+      lib = await loadUnlocked(bytes, protection.crypt);
+    } catch (err) {
+      console.warn(err);
+    }
+  }
 
-  const pdf = await openPdf(bytes, (retry) =>
-    promptDialog({
-      title: t('Password required'),
-      message: retry
-        ? t('That password didn’t work for “{name}”. Try again.', { name: file.name })
-        : t('“{name}” is protected. Enter its password to open it.', { name: file.name }),
-      okText: t('Open'),
-      input: { type: 'password', placeholder: t('Password') },
-    }),
+  // pdf.js shows the pages. It asks for the password itself only for protections crypt.js doesn't know.
+  let typed = null;
+  const pdf = await openPdf(
+    bytes,
+    async (retry) => (typed = await promptDialog(passwordPrompt(file.name, retry))),
+    protection?.typed || undefined,
   );
+  if (!protection && typed !== null) protection = { crypt: null, password: typed };
 
   // Without pdf-lib the pages can't be copied as they are, but they can be
   // rendered by pdf.js and added as images.
   if (!lib) {
-    const encrypted = /encrypt/i.test(String(libError?.message));
+    const restricted = protection && !protection.crypt;
     const ok = await confirmDialog({
       title: encrypted ? t('Protected PDF') : t('PDF needs conversion'),
       message:
-        (encrypted
-          ? t('“{name}” is encrypted, so its pages can’t be copied as they are.', { name: file.name })
-          : t('“{name}” uses a structure this tool can’t edit directly.', { name: file.name })) +
+        (restricted
+          ? t('“{name}” is protected against changes, so its pages can’t be copied as they are.', { name: file.name })
+          : encrypted
+            ? t('“{name}” is encrypted, so its pages can’t be copied as they are.', { name: file.name })
+            : t('“{name}” uses a structure this tool can’t edit directly.', { name: file.name })) +
         '\n\n' +
         t('You can still add it: each page will be converted to a high-resolution image. It will look the same, but its text won’t be selectable or searchable.'),
       okText: t('Add as images'),
@@ -87,7 +98,14 @@ async function loadPdf(file) {
   const signatures = lib ? signatureInfo(lib) : { count: 0, timestamps: 0, locked: false, certified: 0 };
 
   // The file itself is kept to sign it or save it as it is, which keeps its signatures.
-  const source = addSource({ kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures });
+  // protection: { crypt, password } of a protected PDF (see unlockPdf).
+  const source = addSource({
+    kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures,
+    protection: protection && { crypt: protection.crypt, password: protection.password },
+  });
+  if (protection?.password) {
+    toast(t('“{name}” is password-protected. The PDFs you save from it get the same password, unless you change it when saving.', { name: file.name }), { timeout: 10000 });
+  }
   const check = { label: t('Check'), run: () => openSignatures(source) };
   if (signatures.count === 1) {
     toast(t('“{name}” is digitally signed. To keep its signature, sign or save it with all its pages unchanged.', { name: file.name }), { timeout: 12000, action: check });
@@ -104,6 +122,52 @@ async function loadPdf(file) {
     pages.push(makePdfPage(source, i, width, height));
   }
   return pages;
+}
+
+const passwordPrompt = (name, retry) => ({
+  title: t('Password required'),
+  message: retry ? t('That password didn’t work for “{name}”. Try again.', { name }) : t('“{name}” is protected. Enter its password to open it.', { name }),
+  okText: t('Open'),
+  input: { type: 'password', placeholder: t('Password') },
+});
+
+/**
+ * Unlock a protected PDF, asking for its password unless it opens without one.
+ * Resolves to { crypt, password, typed }: crypt (see crypt.js) is null when
+ * the PDF can't be edited, as its author restricted that and its permissions
+ * password wasn't given; password is the one that opens it ('' for none, null
+ * when that isn't known: it was opened with its permissions password); typed
+ * is what was entered. Resolves to null for protections crypt.js doesn't know.
+ */
+async function unlockPdf(bytes, name) {
+  let p = null;
+  try {
+    p = await readProtection(bytes);
+  } catch {
+    /* damaged: pdf.js may still open it */
+  }
+  if (!p?.supported) return null;
+  let typed = '';
+  let crypt = await unlock(p, '');
+  for (let retry = false; !crypt; retry = true) {
+    typed = await promptDialog(passwordPrompt(name, retry));
+    if (typed === null) throw new DOMException('Cancelled', 'AbortError');
+    crypt = await unlock(p, typed);
+  }
+  const password = crypt.openPassword;
+  for (let retry = false; !crypt.fullAccess; retry = true) {
+    const owner = await promptDialog({
+      title: t('Protected against changes'),
+      message: retry
+        ? t('That isn’t the permissions password of “{name}”. Try again.', { name })
+        : t('“{name}” can be read, but its author restricted changing or copying it. To edit it, enter its permissions password.', { name }),
+      okText: t('Unlock'),
+      input: { type: 'password', placeholder: t('Permissions password') },
+    });
+    if (owner === null) return { crypt: null, password, typed };
+    crypt = (await unlock(p, owner)) ?? crypt;
+  }
+  return { crypt, password, typed };
 }
 
 // ---- Images ----

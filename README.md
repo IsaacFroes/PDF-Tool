@@ -1,9 +1,9 @@
 # PDF Tool
 
 A desktop tool for editing PDFs. Merge files, reorder, rotate and delete pages,
-turn images into pages, split documents, export pages as images, and sign PDFs
-with your digital certificate or ID card (such as the Spanish DNIe). Everything
-happens on your computer. Files are never uploaded.
+turn images into pages, split documents, export pages as images, add or remove
+passwords, and sign PDFs with your digital certificate or ID card (such as the
+Spanish DNIe). Everything happens on your computer. Files are never uploaded.
 
 PDF Tool speaks English, Spanish (Spain) and Portuguese (Brazil).
 
@@ -54,6 +54,7 @@ chooses one.
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
+| **Passwords** | In the **Save PDF** dialog, open **Password**, tick **Require a password to open the PDF** and type the password twice. The PDF is encrypted with AES-256 (Split has the same option). A password-protected PDF asks for its password when you open it; what you save from it gets the same password (extracted pages too), unless you untick the box to remove it or type another one. |
 | **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
@@ -65,13 +66,19 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 
 ## Good to know
 
-- **Protected PDFs**: encrypted files (including password-protected ones; you'll
-  be asked for the password) can't be copied page-for-page, so the tool offers
-  to add their pages as high-resolution images. They look the same, but the
-  text isn't selectable.
+- **Protected PDFs**: PDF Tool opens password-protected PDFs (AES-256, AES-128
+  and the older RC4 encryptions) once you type the password, and edits them like
+  any other. Some PDFs open without a password but their author restricted
+  changing or copying them: PDF Tool asks for their permissions password, and
+  without it adds their pages as high-resolution images, which look the same
+  but whose text isn't selectable. A forgotten password can't be recovered.
+- A signed PDF keeps its signatures when you sign it or save it with the same
+  password. Adding, changing or removing its password makes a new PDF, which
+  can't keep them (the Save dialog warns you).
 - Bookmarks (the outline) and fillable form fields from source PDFs aren't
-  carried into the saved file. Form fields still show their contents but may
-  stop being fillable.
+  carried into the saved file, except when you save all of a PDF's pages
+  unchanged and only add, change or remove its password. Form fields still show
+  their contents but may stop being fillable.
 - In Chrome, Edge and Brave, saving asks where to put the file. Other browsers
   save to your Downloads folder.
 
@@ -188,7 +195,9 @@ app/                   the web app itself
   js/store.js          app state and undo/redo
   js/actions.js        page-list edits (move, rotate, duplicate…)
   js/grid.js           the page grid, selection and drag-to-reorder
-  js/sources.js        opening PDFs and images
+  js/sources.js        opening PDFs and images (asks for passwords)
+  js/crypt.js          password-protected PDFs: decrypting them (RC4, AES-128,
+                       AES-256) and protecting them (AES-256)
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
   js/sign.js           digital signatures: incremental updates, stamp, byte range,

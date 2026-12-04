@@ -12,6 +12,7 @@ import { t, tn, formatBytes, formatDay } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
 import { visualSize } from './geometry.js';
+import { decryptPdf, protectPdf } from './crypt.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
 import {
   $, clamp, normAngle, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
@@ -67,8 +68,10 @@ export function openSaveDialog({ sign = false } = {}) {
   $('#pn-start').value = p.pnStart;
   $('#pn-size').value = p.pnSize;
   setScopeControls('save');
+  saveProtect.reset(inheritedPassword(pagesToSave()));
   openSignOptions(sign);
   renderOthers();
+  updateSaveProtectNote();
   saveDlg.showModal();
   const name = $('#save-name');
   name.focus();
@@ -88,10 +91,13 @@ saveForm.addEventListener('submit', async (e) => {
     pnSize: Math.min(48, Math.max(6, Number($('#pn-size').value) || 10)),
   };
   prefs.set('save', pn);
+  const password = saveProtect.chosen();
+  if (password === undefined) return; // the problem is shown in the dialog
   const options = {
     title: $('#meta-title').value.trim(),
     author: $('#meta-author').value.trim(),
     pageNumbers: pn.pnOn ? { format: pn.pnFormat, position: pn.pnPos, start: pn.pnStart, size: pn.pnSize } : null,
+    password,
   };
   showOthersError(null);
   const fields = othersForSave(pages);
@@ -99,7 +105,7 @@ saveForm.addEventListener('submit', async (e) => {
   if ($('#sign-on').checked) {
     signing = await prepareSigning(pages, options, fields);
     if (!signing) return; // the problem is shown in the dialog
-  } else if (fields.length && unchangedSource(pages, options)?.signatures.certified) {
+  } else if (fields.length && keptSource(pages, options)?.signatures.certified) {
     showOthersError(t('This PDF is certified, which doesn’t allow adding signature fields to it.'));
     return;
   }
@@ -115,29 +121,21 @@ saveForm.addEventListener('submit', async (e) => {
 });
 
 /**
- * Create the PDF and save it. signing: { signer, options } to sign it first;
- * fields: empty signature fields to add when not signing (see signPdf).
+ * Create the PDF and save it. options: { title, author, pageNumbers, password }
+ * (password: needed to open the PDF, or null for none); signing: { signer,
+ * options } to sign it first; fields: empty signature fields to add when not
+ * signing (see signPdf).
  */
 async function savePdf(pages, name, handle, options = {}, signing = null, fields = []) {
   const notes = [];
   try {
     const bytes = await withBusy(t('Creating {name}…', { name }), async (progress) => {
-      // A PDF saved or signed as it is keeps everything in it, its signatures included.
-      const original = unchangedSource(pages, options);
-      const kept = original && (signing || original.signatures.count) ? await readSource(original) : null;
-      if (!signing) {
-        const made = kept ?? (await buildPdf(pages, { ...options, onProgress: progress }));
-        return fields.length ? addSignatureFields(made, fields) : made;
-      }
-      let base = kept;
-      if (!base) {
-        const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
-        removeSignatureFields(doc);
-        base = await doc.save();
-      }
+      const { bytes: base, unlockWith } = await pdfToSave(pages, options, signing, progress);
+      if (!signing) return fields.length ? addSignatureFields(base, fields, unlockWith) : base;
       progress(0.9, isCardSigner(signing.signer) ? t('Signing with your card… If Windows asks for your PIN, enter it in its window.') : t('Signing…'));
       return signPdf(base, signing.signer, {
         ...signing.options,
+        unlockWith,
         onNote: (message) => notes.push(message),
         onTimestampError: (message) =>
           confirmDialog({
@@ -151,7 +149,8 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
     if (handle) await writeToHandle(handle, blob);
     else downloadBlob(blob, name);
     const params = { name: handle?.name ?? name, pages: tn(pages.length, '{n} page', '{n} pages'), size: formatBytes(blob.size) };
-    toast(signing ? t('Signed and saved {name} · {pages} · {size}', params) : t('Saved {name} · {pages} · {size}', params), { type: 'success' });
+    const saved = signing ? t('Signed and saved {name} · {pages} · {size}', params) : t('Saved {name} · {pages} · {size}', params);
+    toast(options.password ? `${saved} · ${t('with a password')}` : saved, { type: 'success' });
     for (const note of notes) toast(note, { timeout: 15000 });
     return true;
   } catch (err) {
@@ -159,6 +158,38 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
     else reportError(signing ? t('Couldn’t sign the PDF') : t('Couldn’t create the PDF'), err);
     return false;
   }
+}
+
+/**
+ * The PDF to save, before it's signed or gets signature fields: { bytes,
+ * unlockWith }, where unlockWith opens it when it's protected (see signPdf).
+ */
+async function pdfToSave(pages, options, signing, progress) {
+  const password = options.password ?? null;
+  const original = unchangedSource(pages, options);
+  // Saved as it is, the file keeps everything in it, its signatures included. A
+  // protected file is kept as it is only for its signatures: otherwise it gets
+  // the AES-256 protection the Save dialog promises.
+  if (original && keepsProtection(original, password) && (original.signatures.count || (signing && !original.protection))) {
+    return { bytes: await readSource(original), unlockWith: original.protection?.crypt ?? '' };
+  }
+  let bytes;
+  if (original && !original.signatures.count && (original.protection || password)) {
+    // The same file, unprotected (and protected again below): only its protection changes.
+    bytes = await readSource(original);
+    if (original.protection) bytes = await decryptPdf(bytes, original.protection.crypt);
+  } else if (signing) {
+    const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
+    removeSignatureFields(doc);
+    bytes = await doc.save();
+  } else {
+    bytes = await buildPdf(pages, { ...options, onProgress: progress });
+  }
+  if (password) {
+    progress(0.85, t('Protecting it with the password…'));
+    bytes = await protectPdf(bytes, password);
+  }
+  return { bytes, unlockWith: password ?? '' };
 }
 
 /**
@@ -174,6 +205,33 @@ function unchangedSource(pages, { pageNumbers, title, author } = {}) {
   return same ? source : null;
 }
 
+/**
+ * Whether saving a file with password (null for none) keeps its own
+ * protection: the same password, or none for either.
+ */
+function keepsProtection(source, password) {
+  const own = source.protection ? source.protection.password : '';
+  return own !== null && own === (password ?? '');
+}
+
+/**
+ * The PDF file saved as it is, with its signatures: unchanged (see
+ * unchangedSource) and with the same password (changes.password).
+ */
+function keptSource(pages, changes = {}) {
+  const source = unchangedSource(pages, changes);
+  return source && keepsProtection(source, changes.password ?? null) ? source : null;
+}
+
+/**
+ * The PDF file the saved PDF is, objects and all: kept as it is (see
+ * keptSource), or with another password when it has no signatures to lose.
+ */
+function sameFileSource(pages, changes = {}) {
+  const source = unchangedSource(pages, changes);
+  return source && (!source.signatures.count || keepsProtection(source, changes.password ?? null)) ? source : null;
+}
+
 async function readSource(source) {
   try {
     const bytes = new Uint8Array(await source.file.arrayBuffer());
@@ -182,6 +240,130 @@ async function readSource(source) {
     /* the file was changed, moved or deleted since it was opened */
   }
   throw new Error(t('“{name}” changed since PDF Tool opened it. Open it again.', { name: source.name }));
+}
+
+// ---- Password (part of the Save and Split dialogs) ----
+
+/**
+ * The password of the protected PDFs the pages come from (the first one's, if
+ * there are several), which the PDFs saved from them get unless it's changed:
+ * '' when it isn't known (the PDF was opened with its permissions password),
+ * null when none has one.
+ */
+function inheritedPassword(pages) {
+  const source = protectedSource(pages);
+  return source ? (source.protection.password ?? '') : null;
+}
+
+/** The first PDF the pages come from that needs a password to be opened. */
+function protectedSource(pages) {
+  for (const id of new Set(pages.map((p) => p.sourceId))) {
+    const source = state.sources.get(id);
+    if (source?.protection && source.protection.password !== '') return source;
+  }
+  return null;
+}
+
+/**
+ * The password controls of a dialog, their ids starting with prefix: a box to
+ * tick to require a password, the password twice, a note and errors.
+ */
+function passwordControls(prefix) {
+  const els = {
+    group: $(`#${prefix}-group`),
+    on: $(`#${prefix}-on`),
+    fields: $(`#${prefix}-fields`),
+    password: $(`#${prefix}-password`),
+    repeat: $(`#${prefix}-repeat`),
+    show: $(`#${prefix}-show`),
+    note: $(`#${prefix}-note`),
+    error: $(`#${prefix}-error`),
+  };
+  const showError = (message) => {
+    els.error.hidden = !message;
+    els.error.textContent = message ?? '';
+    if (message) {
+      els.group.open = true;
+      els.error.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const sync = () => {
+    els.fields.hidden = !els.on.checked;
+    for (const input of [els.password, els.repeat]) input.type = els.show.checked ? 'text' : 'password';
+  };
+  els.on.addEventListener('change', () => {
+    showError(null);
+    sync();
+    if (els.on.checked) {
+      els.group.open = true;
+      (els.password.value ? els.repeat : els.password).focus();
+    }
+  });
+  els.show.addEventListener('change', sync);
+  for (const input of [els.password, els.repeat]) input.addEventListener('input', () => showError(null));
+
+  return {
+    /** Start with password ('' to type one), or null for none. */
+    reset(password) {
+      els.on.checked = password !== null;
+      els.password.value = password ?? '';
+      els.repeat.value = password ?? '';
+      els.show.checked = false;
+      els.group.open = password !== null;
+      showError(null);
+      sync();
+    },
+    /** The password as typed so far, or null for none. */
+    typed: () => (els.on.checked ? els.password.value : null),
+    /** The password to protect with, null for none, or undefined after showing what's wrong. */
+    chosen() {
+      if (!els.on.checked) return null;
+      if (!els.password.value) {
+        showError(t('Type the password in both boxes, or untick the box to save without one.'));
+        els.password.focus();
+        return undefined;
+      }
+      if (els.password.value !== els.repeat.value) {
+        showError(t('The two passwords aren’t the same. Type it again in both boxes.'));
+        els.repeat.focus();
+        return undefined;
+      }
+      return els.password.value;
+    },
+    /** Show a note, or none; warning: something will be lost. */
+    note(text, warning = false) {
+      els.note.hidden = !text;
+      els.note.textContent = text;
+      els.note.classList.toggle('warning', warning);
+    },
+    clear() {
+      els.password.value = '';
+      els.repeat.value = '';
+    },
+  };
+}
+
+/** What the password chosen means for the protected PDF the pages come from. */
+function passwordNote(pages, typed) {
+  const source = protectedSource(pages);
+  if (!source) return '';
+  const own = source.protection.password;
+  if (typed === null) return t('“{name}” has a password. Without one, anyone will be able to open what you save.', { name: source.name });
+  if (own === null) return typed ? '' : t('PDF Tool doesn’t know the password that opens “{name}”, as it was opened with its permissions password. Type a password, or untick the box.', { name: source.name });
+  return typed === own ? t('The same password as “{name}”.', { name: source.name }) : '';
+}
+
+const saveProtect = passwordControls('protect');
+
+function updateSaveProtectNote() {
+  const pages = pagesToSave();
+  const changes = formChanges();
+  const original = unchangedSource(pages, changes);
+  if (original?.signatures.count && !keptSource(pages, changes)) {
+    saveProtect.note(t('“{name}” is signed. With another password it’s saved as a new PDF, which can’t keep its signatures.', { name: original.name }), true);
+  } else {
+    saveProtect.note(passwordNote(pages, changes.password));
+  }
 }
 
 // ---- Digital signature (part of the Save dialog) ----
@@ -284,6 +466,7 @@ const formChanges = () => ({
   pageNumbers: $('#pn-on').checked,
   title: $('#meta-title').value.trim(),
   author: $('#meta-author').value.trim(),
+  password: saveProtect.typed(),
 });
 
 /** The stamp's picture, when it has one and it's ticked: { url, width, height }. */
@@ -300,7 +483,7 @@ function updateImageControls() {
 
 /** Only the first signature of a document can certify it. */
 function updateCertifyChoice() {
-  const original = unchangedSource(pagesToSave(), formChanges());
+  const original = keptSource(pagesToSave(), formChanges());
   const signed = Boolean(original?.signatures.count || original?.signatures.certified);
   signEls.certifyRow.hidden = signed;
   if (signed) signEls.certify.value = '0';
@@ -337,7 +520,7 @@ signEls.imageRemove.addEventListener('click', () => {
 /** Say what happens to signatures already in the PDF. */
 function updateSignNote() {
   const pages = pagesToSave();
-  const original = unchangedSource(pages, formChanges());
+  const original = keptSource(pages, formChanges());
   let text = '';
   let warning = false;
   if (original?.signatures.locked) {
@@ -355,8 +538,8 @@ function updateSignNote() {
     const signed = [...new Set(pages.map((p) => state.sources.get(p.sourceId)))].filter((s) => s?.signatures?.count);
     if (signed.length) {
       text = signed.length === 1
-        ? t('“{name}” is signed, but with these changes you’re making a new PDF, which can’t keep its signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.', { name: signed[0].name })
-        : t('Some of these PDFs are signed, but with these changes you’re making a new PDF, which can’t keep their signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers or new properties.');
+        ? t('“{name}” is signed, but with these changes you’re making a new PDF, which can’t keep its signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers, new properties or another password.', { name: signed[0].name })
+        : t('Some of these PDFs are signed, but with these changes you’re making a new PDF, which can’t keep their signatures. To keep them, sign all the pages of the signed PDF as they are, without page numbers, new properties or another password.');
       warning = true;
     }
   }
@@ -372,7 +555,7 @@ const fieldKey = (f) => f.ref.join(' ');
  * one is chosen at first, as that's where the document expects a signature.
  */
 function updateFieldChoice() {
-  const original = unchangedSource(pagesToSave(), formChanges());
+  const original = sameFileSource(pagesToSave(), formChanges());
   const fields = original ? (original.emptyFields ??= emptySignatureFields(original.lib)) : [];
   signEls.fieldRow.hidden = !fields.length;
   const keys = fields.map(fieldKey).join('|');
@@ -388,7 +571,7 @@ function updateFieldChoice() {
 /** The empty signature field chosen to sign in, or null for a new stamp. */
 function chosenField() {
   if (signEls.fieldRow.hidden || !signEls.field.value) return null;
-  const original = unchangedSource(pagesToSave(), formChanges());
+  const original = sameFileSource(pagesToSave(), formChanges());
   return original?.emptyFields?.find((f) => fieldKey(f) === signEls.field.value) ?? null;
 }
 
@@ -534,7 +717,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   if (certify === 1 && fields.length) {
     return failSigning(t('A certification that allows no changes leaves no room for the signature fields you added for others. Choose another kind of certification, or remove the fields.'));
   }
-  const original = unchangedSource(pages, saveOptions);
+  const original = keptSource(pages, saveOptions);
   if (original?.signatures.locked) {
     return failSigning(t('“{name}” was certified so that it can’t be changed, so it can’t take another signature.', { name: original.name }));
   }
@@ -636,6 +819,7 @@ signEls.on.addEventListener('change', () => {
 // signatures already in a PDF can be kept; the stamp's details change its preview.
 saveForm.addEventListener('input', (e) => {
   if (e.target.name === 'save-scope') renderOthers();
+  updateSaveProtectNote();
   if (e.target.name === 'stamp-show') prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
   if (e.target === signEls.stampLang) prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), stampLang: signEls.stampLang.value });
   if (signEls.on.checked && e.target.name !== 'sign-cert') syncSignControls();
@@ -647,8 +831,9 @@ signEls.list.addEventListener('change', () => {
 });
 $('#sign-refresh').addEventListener('click', loadCertificates);
 saveDlg.addEventListener('close', () => {
-  // Don't keep a certificate file's password around.
+  // Don't keep a certificate file's password, or the PDF's, around.
   signEls.password.value = '';
+  saveProtect.clear();
 });
 
 // ---- Placing the signature ----
@@ -695,7 +880,7 @@ function resolvePlacement(pages) {
   const [vw, vh] = visualSize(pages[index]);
   let fitted = spot ? fitSpot(spot, vw, vh) : defaultSpot(vw, vh);
   // Stamps of signatures the PDF keeps: go beside them, unless the place was chosen by hand.
-  const original = unchangedSource(pages, formChanges());
+  const original = keptSource(pages, formChanges());
   const stamps = original?.signatures.count ? signatureStamps(original.lib, index) : [];
   const beside = how === 'chosen' ? fitted : spotBeside(fitted, vw, vh, stamps);
   const moved = beside !== fitted;
@@ -994,7 +1179,9 @@ export async function extractSelected() {
   } catch {
     return;
   }
-  await savePdf(selectedPages(), name, handle);
+  // Pages of a password-protected PDF keep its password.
+  const pages = selectedPages();
+  await savePdf(pages, name, handle, { password: inheritedPassword(pages) || null });
 }
 
 // ---- Split ----
@@ -1016,6 +1203,7 @@ export function openSplitDialog() {
   if (selectedRadio.checked && !canUseSelection) splitForm.elements['split-mode'].value = 'every';
   showFolderOption(splitDlg);
   if (!supportsFolderPicker) splitForm.elements['split-out'].value = 'zip';
+  splitProtect.reset(inheritedPassword(state.pages));
   updateSplitPreview();
   splitDlg.showModal();
 }
@@ -1027,7 +1215,10 @@ function currentSplit() {
 
 const splitFileName = (prefix, part) => `${prefix}_${labelForFile(part.label)}.pdf`;
 
+const splitProtect = passwordControls('split-protect');
+
 function updateSplitPreview() {
+  splitProtect.note(passwordNote(state.pages, splitProtect.typed()));
   const box = $('#split-preview');
   const plan = currentSplit();
   $('#split-ok').disabled = Boolean(plan.error);
@@ -1058,6 +1249,8 @@ splitForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const plan = currentSplit();
   if (plan.error) return;
+  const password = splitProtect.chosen();
+  if (password === undefined) return; // the problem is shown in the dialog
   const toFolder = splitForm.elements['split-out'].value === 'folder';
   let dir = null;
   if (toFolder) {
@@ -1076,21 +1269,22 @@ splitForm.addEventListener('submit', async (e) => {
       const files = [];
       for (let k = 0; k < plan.parts.length; k++) {
         progress((k / plan.parts.length) * 0.9, t('Creating file {n} of {total}…', { n: k + 1, total: plan.parts.length }));
-        const bytes = await buildPdf(plan.parts[k].indices.map((i) => pages[i]));
+        let bytes = await buildPdf(plan.parts[k].indices.map((i) => pages[i]));
+        if (password) bytes = await protectPdf(bytes, password);
         files.push({ name: splitFileName(prefix, plan.parts[k]), blob: new Blob([bytes], { type: 'application/pdf' }) });
       }
       uniqueNames(files);
       await deliverFiles(files, dir, t('{name}_split.zip', { name: prefix }), progress);
     });
     const n = plan.parts.length;
-    toast(
-      dir ? tn(n, 'Split into {n} file in “{folder}”', 'Split into {n} files in “{folder}”', { folder: dir.name }) : tn(n, 'Split into {n} file', 'Split into {n} files'),
-      { type: 'success' },
-    );
+    const done = dir ? tn(n, 'Split into {n} file in “{folder}”', 'Split into {n} files in “{folder}”', { folder: dir.name }) : tn(n, 'Split into {n} file', 'Split into {n} files');
+    toast(password ? `${done} · ${t('with a password')}` : done, { type: 'success' });
   } catch (err) {
     reportError(t('Couldn’t split the PDF'), err);
   }
 });
+
+splitDlg.addEventListener('close', () => splitProtect.clear());
 
 /** Write several files into a folder, or download them (as a ZIP when there's more than one). */
 async function deliverFiles(files, dir, zipName, progress) {

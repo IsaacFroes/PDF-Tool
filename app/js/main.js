@@ -254,7 +254,7 @@ function renderFileList() {
     li.querySelector('.name').textContent = src.name;
     li.querySelector('.sub').textContent =
       src.kind === 'image' ? (n > 1 ? t('Image · used {n} times', { n }) : t('Image')) :
-      [n === src.pageCount ? tn(n, '{n} page', '{n} pages') : t('{n} of {total} pages', { n, total: src.pageCount }), src.raster && t('as images')]
+      [n === src.pageCount ? tn(n, '{n} page', '{n} pages') : t('{n} of {total} pages', { n, total: src.pageCount }), src.protection && src.protection.password !== '' && t('with a password'), src.raster && t('as images')]
         .filter(Boolean).join(' · ');
     const badge = li.querySelector('.sig-badge span');
     if (badge) {

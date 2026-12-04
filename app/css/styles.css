@@ -703,12 +703,15 @@ dialog::backdrop { background: var(--scrim); }
   max-height: 168px;
   overflow: auto;
 }
+/* A full dialog scrolls rather than squeezing the list of files. */
+#dlg-split .dialog-body { grid-auto-rows: max-content; }
 .split-preview .summary { font-weight: 600; }
 .split-preview .summary.error { color: var(--danger); }
 .split-preview ol { margin: 0; padding-left: 22px; color: var(--text-2); display: grid; gap: 2px; }
 
 /* Digital signature */
 .sign-options { display: grid; gap: 12px; }
+.protect-fields { display: grid; gap: 12px; }
 .sign-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: -6px; }
 .field-label { font-size: 12.5px; font-weight: 550; color: var(--text-2); }
 .cert-list { display: grid; gap: 6px; }
