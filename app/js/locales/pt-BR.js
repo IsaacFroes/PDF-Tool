@@ -603,6 +603,7 @@ export default {
   ],
   "PDF Tool can’t make it {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or save fewer pages.": "O PDF Tool não consegue deixá-lo com {max} ou menos: o menor que consegue é {size}. Permita um tamanho maior, ou salve menos páginas.",
   "PDF Tool can’t make “{name}” {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or put fewer pages in each file.": "O PDF Tool não consegue deixar “{name}” com {max} ou menos: o menor que consegue é {size}. Permita um tamanho maior, ou coloque menos páginas em cada arquivo.",
+  "This window can't use your certificates. Close it and open PDF Tool again from its shortcut.": "Esta janela não pode usar seus certificados. Feche-a e abra o PDF Tool de novo pelo atalho.",
   "kbd:Click": "Clique",
   "kbd:Double-click": "Clique duplo"
 };

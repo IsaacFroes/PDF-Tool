@@ -166,6 +166,9 @@ async function render(docx, root, spaced) {
     renderFootnotes: true,
     renderEndnotes: true,
     renderComments: false,
+    // "altChunk" parts are web pages inside the document: never load them (their scripts
+    // would run as PDF Tool). index.html's Content-Security-Policy blocks them too.
+    renderAltChunks: false,
     useBase64URL: true,
     experimental: true,
   });

@@ -50,7 +50,28 @@ const MESSAGES = {
   key: "This certificate's private key isn't available. If it's on a card, insert the card and try again.",
   'not-found': "That certificate is no longer installed. If it's on a card, insert the card and try again.",
   damaged: "This PDF's internal structure is damaged, so a signature can't be added to it as it is.",
+  window: "This window can't use your certificates. Close it and open PDF Tool again from its shortcut.",
 };
+
+/**
+ * The secret that lets this window use the helper. PDF Tool.exe (or server.py) makes a
+ * new one each time it starts and opens its window at ...#k=<secret>; other programs on
+ * the computer don't know it, so they can't sign with the person's certificates. It's
+ * kept for this window (reloads included) and taken out of the address bar.
+ */
+const helperKey = (() => {
+  const name = 'pdftool-helper-key';
+  try {
+    const found = /^#k=([A-Za-z0-9_-]{16,})$/.exec(location.hash);
+    if (found) {
+      sessionStorage.setItem(name, found[1]);
+      history.replaceState(history.state, '', location.pathname + location.search);
+    }
+    return sessionStorage.getItem(name) ?? '';
+  } catch {
+    return '';
+  }
+})();
 
 /** Ask PDF Tool's local helper to do something with certificates. */
 async function call(action, fields = {}) {
@@ -58,7 +79,7 @@ async function call(action, fields = {}) {
   try {
     response = await fetch(`/__pdftool_sign/${action}`, {
       method: 'POST',
-      headers: { 'X-PDFTool': '1', 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: { 'X-PDFTool': helperKey || '-', 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ ...fields, lang }), // the helper answers in PDF Tool's language
       cache: 'no-store',
     });

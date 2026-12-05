@@ -22,8 +22,9 @@ export async function documentToPdf(file) {
     const { pdf } = await callHelper('convert', { name: file.name, data: toBase64(data) });
     return { bytes: fromBase64(pdf), exact: true };
   } catch (err) {
-    // No helper (not PDF Tool.exe, or not Windows), or neither Word nor LibreOffice.
-    if (!['no-converter', 'unsupported', 'unavailable'].includes(err.code)) throw err;
+    // No helper (not PDF Tool.exe, or not Windows), neither Word nor LibreOffice, or a
+    // window the helper doesn't know.
+    if (!['no-converter', 'unsupported', 'unavailable', 'window'].includes(err.code)) throw err;
   }
   if (!OPEN_XML.test(file.name)) {
     throw new Error(t('PDF Tool can convert .docx documents. Save “{name}” as .docx (in Word or LibreOffice: File › Save As) and add it again.', { name: file.name }));

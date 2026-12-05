@@ -603,6 +603,7 @@ export default {
   ],
   "PDF Tool can’t make it {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or save fewer pages.": "PDF Tool no puede dejarlo en {max} o menos: lo más pequeño que consigue es {size}. Permite un tamaño mayor, o guarda menos páginas.",
   "PDF Tool can’t make “{name}” {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or put fewer pages in each file.": "PDF Tool no puede dejar «{name}» en {max} o menos: lo más pequeño que consigue es {size}. Permite un tamaño mayor, o pon menos páginas en cada archivo.",
+  "This window can't use your certificates. Close it and open PDF Tool again from its shortcut.": "Esta ventana no puede usar tus certificados. Ciérrala y vuelve a abrir PDF Tool desde su acceso directo.",
   "kbd:Shift": "Mayús",
   "kbd:Enter": "Intro",
   "kbd:Del": "Supr",

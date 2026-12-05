@@ -62,6 +62,11 @@ static class Launcher
     static bool hadWindow;
     static string appRoot;
     static int port;
+    // A new secret each run. PDF Tool's windows get it in their address (#k=..., which
+    // browsers never send over the network) and send it back with every signing request,
+    // so other programs on this computer, and other people signed in to it, can't use
+    // the person's certificates through this server.
+    static string key;
 
     [STAThread]
     static int Main(string[] args)
@@ -131,13 +136,18 @@ static class Launcher
     {
         port = ((IPEndPoint)listener.LocalEndpoint).Port;
         string url = "http://127.0.0.1:" + port + "/";
-        File.WriteAllText(UrlFile, url);
+        var secret = new byte[32];
+        using (var random = new System.Security.Cryptography.RNGCryptoServiceProvider()) random.GetBytes(secret);
+        key = Convert.ToBase64String(secret).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        // In the person's own temp folder, which other accounts can't read: a second
+        // PDF Tool.exe reads it to open another window.
+        File.WriteAllText(UrlFile, url + "\n" + key);
 
         var acceptor = new Thread(() => AcceptLoop(listener));
         acceptor.IsBackground = true;
         acceptor.Start();
 
-        OpenWindow(url, open);
+        OpenWindow(url + "#k=" + key, open);
         WaitUntilUnused();
 
         listener.Stop();
@@ -271,11 +281,18 @@ static class Launcher
     static void HandleSigning(Stream stream, string method, string[] lines, string action, byte[] bodyStart)
     {
         // Web pages can't send this header to another site without a CORS preflight,
-        // which this server never approves, so only PDF Tool's own page gets this far.
+        // which this server never approves; and it must carry this run's secret, which
+        // only PDF Tool's own windows know.
         int length;
-        if (method != "POST" || HeaderValue(lines, "X-PDFTool") != "1")
+        if (method != "POST")
         {
             Reply(stream, 403, "Forbidden");
+            return;
+        }
+        if (!SameSecret(HeaderValue(lines, "X-PDFTool"), key))
+        {
+            Reply(stream, 403, "Forbidden", "application/json; charset=utf-8",
+                Encoding.UTF8.GetBytes("{\"error\":\"This window doesn't have PDF Tool's key.\",\"code\":\"window\"}"), false);
             return;
         }
         if (!int.TryParse(HeaderValue(lines, "Content-Length") ?? "0", out length) || length < 0 || length > (action == "convert" ? MaxConvertRequest : MaxSignRequest))
@@ -297,6 +314,15 @@ static class Launcher
         int status = PdfToolSigning.SigningService.Handle(action, Encoding.ASCII.GetString(body), out json);
         string reason = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 404 ? "Not Found" : "Internal Server Error";
         Reply(stream, status, reason, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(json), false);
+    }
+
+    /// Compare in constant time, so the answer's timing doesn't give the secret away.
+    static bool SameSecret(string given, string expected)
+    {
+        if (given == null || expected == null || given.Length != expected.Length) return false;
+        int difference = 0;
+        for (int i = 0; i < given.Length; i++) difference |= given[i] ^ expected[i];
+        return difference == 0;
     }
 
     static void CheckIn(string what, string id)
@@ -436,8 +462,9 @@ static class Launcher
         {
             try
             {
-                string url = File.ReadAllText(UrlFile).Trim();
-                if (Answers(url)) return url;
+                string[] saved = File.ReadAllText(UrlFile).Trim().Split('\n');
+                string url = saved[0].Trim();
+                if (Answers(url)) return saved.Length > 1 ? url + "#k=" + saved[1].Trim() : url;
             }
             catch (IOException) { }
             Thread.Sleep(250);

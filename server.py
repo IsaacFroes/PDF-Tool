@@ -9,9 +9,11 @@ packaging/signing.cs (the code PDF Tool.exe uses) through Windows PowerShell.
 """
 import argparse
 import base64
+import hmac
 import http.server
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -27,6 +29,10 @@ PING_PATH = "/__pdftool_ping"
 SIGN_PREFIX = "/__pdftool_sign/"
 MAX_SIGN_REQUEST = 4 * 1024 * 1024  # a digest, or a .pfx file sent as base64
 MAX_CONVERT_REQUEST = 160 * 1024 * 1024  # a Word document sent as base64
+# A new secret each run (see packaging/launcher.cs): the window this server opens gets it
+# in its address (#k=..., never sent over the network) and sends it back with every
+# signing request, so other programs on this computer can't use the person's certificates.
+HELPER_KEY = secrets.token_urlsafe(32)
 
 SIGN_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -84,16 +90,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def handle_signing(self, action):
         # Only PDF Tool's own page may ask for signatures: requests must be addressed to
         # this computer (no DNS rebinding) and carry a header that other sites can't send
-        # without a CORS preflight, which this server never approves.
+        # without a CORS preflight, which this server never approves. On Windows that
+        # header must hold this run's secret (HELPER_KEY); elsewhere there is no helper
+        # to protect, and the window is told that signing needs Windows.
         port = self.server.server_address[1]
         own = {f"127.0.0.1:{port}", f"localhost:{port}"}
         origin = self.headers.get("Origin")
         if (
             self.headers.get("Host") not in own
             or (origin is not None and origin not in {f"http://{h}" for h in own})
-            or self.headers.get("X-PDFTool") != "1"
+            or not self.headers.get("X-PDFTool")
         ):
             self.send_error(403)
+            return
+        if os.name == "nt" and not hmac.compare_digest(self.headers.get("X-PDFTool", "").encode(), HELPER_KEY.encode()):
+            self.reply_json(403, json.dumps({"error": "This window doesn't have PDF Tool's key.", "code": "window"}))
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -105,6 +116,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         body = self.rfile.read(length)
         with sign_lock:
             status, reply = run_signing(action, body)
+        self.reply_json(status, reply)
+
+    def reply_json(self, status, reply):
         data = reply.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -173,7 +187,7 @@ def main():
         # The preferred port is taken by something else; let the OS pick one.
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
-    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    url = f"http://127.0.0.1:{server.server_address[1]}/#k={HELPER_KEY}"
     print(f"PDF Tool is running at {url}")
     print("Keep this window open while you use it. Press Ctrl+C to stop.")
     if not args.no_browser:

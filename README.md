@@ -114,7 +114,11 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 
 - Signing needs the Windows version (`PDF Tool.exe`). The PDF never leaves the
   app: only a fingerprint (SHA-256 hash) of it goes to PDF Tool's own helper on
-  this computer, which signs it with your certificate through Windows.
+  this computer, which signs it with your certificate through Windows. Only
+  the windows PDF Tool opened itself can use that helper: websites, other
+  programs and other people signed in to the computer can't. A PDF Tool window
+  you open another way (a bookmark, a copied address) can do everything except
+  use your certificates.
 - **DNIe and other ID cards:** you need a card reader and the card's Windows
   driver (for the DNIe, from the official DNIe website; Windows Update often
   installs it). Insert the card, wait a few seconds and click **Refresh**. The
@@ -195,7 +199,9 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 
 **Run from source:** double-click `Start PDF Tool.bat`, or run `python server.py`
 (options: `--port 9000`, `--no-browser`). It serves the `app` folder on
-<http://127.0.0.1:8737/> until you press Ctrl+C.
+<http://127.0.0.1:8737/> until you press Ctrl+C. The address it prints ends in
+`#k=` and a secret made for that run: signing (on Windows) works only in windows
+opened with it.
 
 **Build the installer and the packages:** double-click `build.cmd`, or run
 `powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs
@@ -252,7 +258,8 @@ app/                   the web app itself
                        its licence file), and in vendor/fonts the Carlito, Caladea
                        and Liberation fonts (licences in vendor/licenses)
 packaging/
-  launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window,
+  launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window
+                       (with a secret for the signing helper in its address),
                        exits when the last window closes
   signing.cs           lists Windows certificates (incl. DNIe), creates the CMS
                        signatures, gets timestamps, collects OCSP/CRL validation
