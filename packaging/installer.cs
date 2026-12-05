@@ -493,6 +493,19 @@ sealed class SetupForm : Form
         CancelButton = cancel;
         ResumeLayout(false);
         PerformLayout();
+
+        // At high DPI or with bigger text in Windows, the intro may need more lines
+        // than its fixed height: measure it once scaled, and move the rest down.
+        Load += (s, e) =>
+        {
+            intro.Width = Math.Min(intro.Width, ClientSize.Width - 2 * intro.Left);
+            Size need = TextRenderer.MeasureText(intro.Text, intro.Font, new Size(intro.Width, 0), TextFormatFlags.WordBreak);
+            int extra = intro.Top + need.Height + intro.Font.Height / 2 - folderLabel.Top;
+            intro.Height = Math.Max(intro.Height, need.Height);
+            if (extra <= 0) return;
+            foreach (Control c in new Control[] { folderLabel, folder, browse, desktop, launch, progress, status, footer }) c.Top += extra;
+            ClientSize = new Size(ClientSize.Width, ClientSize.Height + extra);
+        };
     }
 
     protected override void OnLoad(EventArgs e)

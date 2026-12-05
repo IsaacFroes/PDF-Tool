@@ -1,13 +1,18 @@
 # PDF Tool
 
 A desktop tool for editing PDFs. Merge files, reorder, rotate and delete pages,
-turn images into pages, split documents, export pages as images, add or remove
-passwords, and sign PDFs with your digital certificate or ID card (such as the
-Spanish DNIe). Everything happens on your computer. Files are never uploaded.
+turn images and Word documents into pages, split documents, make PDFs fit a
+maximum file size, export pages as images, add or remove passwords, and sign
+PDFs with your digital certificate or ID card (such as the Spanish DNIe).
+Everything happens on your computer. Files are never uploaded.
 
 PDF Tool speaks English, Spanish (Spain) and Portuguese (Brazil).
 
-## Installing (Windows 10 and 11)
+## Installing
+
+Download it from the [releases page](https://github.com/IsaacFroes/PDF-Tool/releases).
+
+### Windows 10 and 11
 
 **Installer:** run `PDF-Tool-<version>-Setup.exe` and click **Install**. It
 installs for your Windows account only, so it doesn't need administrator rights.
@@ -37,8 +42,20 @@ The installer is in Windows' display language when that's Spanish or
 Portuguese, and in English otherwise; `/lang=es`, `/lang=pt-BR` or `/lang=en`
 chooses one.
 
-**macOS / Linux:** unzip the portable ZIP and run `python3 server.py` in the
-`PDF Tool` folder (needs Python 3), then open the address it prints.
+### macOS and Linux
+
+Download `PDF-Tool-<version>-mac-linux.tar.gz` and extract it (double-click it
+on macOS). In the `PDF Tool` folder:
+
+- **macOS:** double-click `Start PDF Tool.command`. The first time, macOS may say
+  it's from an unidentified developer: right-click it, choose **Open**, then
+  **Open** again.
+- **Linux:** run `./start.sh` (or `python3 server.py`).
+
+PDF Tool opens in your web browser; keep the Terminal window open while you use
+it. It needs Python 3.7 or later, which most Linux systems have; on macOS, the
+first run may offer to install it (or get it from python.org). Everything works
+the same as on Windows except digital signatures, which need Windows.
 
 ## What it does
 
@@ -49,11 +66,13 @@ chooses one.
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
 | **Images as pages** | Add JPG, PNG, WEBP, GIF or BMP files; each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
+| **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. With Microsoft Word or LibreOffice installed, `PDF Tool.exe` has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or (Chrome/Edge) separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
+| **Maximum file size** | For upload forms with a size limit: in the **Save PDF** dialog, open **File size**, tick **Keep the PDF under a maximum size** and type it in MB (Split has the same option, for each file). PDF Tool makes the PDF only as small as needed, with the best quality that fits: first without losing anything, then by making its photos and scans lighter (text stays text). If that's still not enough, it offers to turn the pages into images. 1 MB counts as 1,000,000 bytes, so the file fits however the site counts. |
 | **Passwords** | In the **Save PDF** dialog, open **Password**, tick **Require a password to open the PDF** and type the password twice. The PDF is encrypted with AES-256 (Split has the same option). A password-protected PDF asks for its password when you open it; what you save from it gets the same password (extracted pages too), unless you untick the box to remove it or type another one. |
 | **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
@@ -79,6 +98,15 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   carried into the saved file, except when you save all of a PDF's pages
   unchanged and only add, change or remove its password. Form fields still show
   their contents but may stop being fillable.
+- **Word documents converted by PDF Tool itself** look close to Word, but
+  not always the same: a line or a page can break elsewhere, and some things
+  aren't drawn (charts and drawings saved as EMF/WMF, text in other scripts
+  such as Chinese). It uses free fonts that take the same room as Office's
+  (Carlito for Calibri, Caladea for Cambria, Liberation for Arial, Times New
+  Roman and Courier New, and the closest of them for other fonts), so the
+  result is the same on every computer. Check the pages after adding one.
+- **Maximum file size:** a signed PDF kept as it is can't be made smaller
+  without breaking its signatures, so PDF Tool tells you instead.
 - In Chrome, Edge and Brave, saving asks where to put the file. Other browsers
   save to your Downloads folder.
 
@@ -169,7 +197,7 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 (options: `--port 9000`, `--no-browser`). It serves the `app` folder on
 <http://127.0.0.1:8737/> until you press Ctrl+C.
 
-**Build the installer and portable ZIP:** double-click `build.cmd`, or run
+**Build the installer and the packages:** double-click `build.cmd`, or run
 `powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs
 nothing beyond Windows itself (PowerShell and the built-in .NET Framework C#
 compiler) and writes:
@@ -177,6 +205,7 @@ compiler) and writes:
 ```
 dist\PDF-Tool-<version>-Setup.exe
 dist\PDF-Tool-<version>-portable.zip
+dist\PDF-Tool-<version>-mac-linux.tar.gz
 dist\SHA256SUMS.txt
 ```
 
@@ -195,7 +224,13 @@ app/                   the web app itself
   js/store.js          app state and undo/redo
   js/actions.js        page-list edits (move, rotate, duplicate…)
   js/grid.js           the page grid, selection and drag-to-reorder
-  js/sources.js        opening PDFs and images (asks for passwords)
+  js/sources.js        opening PDFs, images and Word documents (asks for passwords)
+  js/documents.js      Word documents to PDF: through Word or LibreOffice when the
+                       helper has them, else docx-pdf.js
+  js/docx-pdf.js       PDF Tool's own .docx converter: docx-preview lays the document
+                       out, it's split into pages, and drawn into a PDF with pdf-lib
+  js/compress.js       making a PDF fit a maximum size (lossless packing, images
+                       recompressed, or pages as images)
   js/crypt.js          password-protected PDFs: decrypting them (RC4, AES-128,
                        AES-256) and protecting them (AES-256)
   js/render.js         drawing pages and thumbnails
@@ -212,17 +247,22 @@ app/                   the web app itself
   js/lifeline.js       tells the desktop launcher which windows are open
   js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
   js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
-  vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1
-                       (licences in vendor/licenses)
+  vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,
+                       docx-preview 0.4.1, @pdf-lib/fontkit 1.1.1 (with one fix, see
+                       its licence file), and in vendor/fonts the Carlito, Caladea
+                       and Liberation fonts (licences in vendor/licenses)
 packaging/
   launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window,
                        exits when the last window closes
   signing.cs           lists Windows certificates (incl. DNIe), creates the CMS
                        signatures, gets timestamps, collects OCSP/CRL validation
-                       data and checks trust and revocation; built into
+                       data and checks trust and revocation; converts Word
+                       documents through Word or LibreOffice; built into
                        PDF Tool.exe, and loaded by server.py through PowerShell
                        when run from source
   installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
+  start.sh             starts server.py on macOS and Linux (also packaged as
+                       "Start PDF Tool.command" for macOS)
   app.manifest         runs without admin rights; DPI aware
   pdftool.ico, logo.png
   VERSION

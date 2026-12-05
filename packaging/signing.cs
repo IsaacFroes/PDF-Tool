@@ -62,6 +62,13 @@ namespace PdfToolSigning
         static readonly Dictionary<string, string[]> Texts = new Dictionary<string, string[]>
         {
             { "Signing was cancelled.", new[] { "Se canceló la firma.", "A assinatura foi cancelada." } },
+            { "This kind of document can't be converted.", new[] { "Este tipo de documento no se puede convertir.", "Este tipo de documento não pode ser convertido." } },
+            { "To add Word documents, PDF Tool needs Microsoft Word or LibreOffice installed on this computer.", new[] { "Para añadir documentos de Word, PDF Tool necesita que Microsoft Word o LibreOffice estén instalados en este ordenador.", "Para adicionar documentos do Word, o PDF Tool precisa do Microsoft Word ou do LibreOffice instalado neste computador." } },
+            { "The document couldn't be converted to PDF.", new[] { "No se pudo convertir el documento a PDF.", "Não foi possível converter o documento em PDF." } },
+            { "Word took too long to convert the document.", new[] { "Word tardó demasiado en convertir el documento.", "O Word demorou demais para converter o documento." } },
+            { "LibreOffice took too long to convert the document.", new[] { "LibreOffice tardó demasiado en convertir el documento.", "O LibreOffice demorou demais para converter o documento." } },
+            { "The document is password-protected. Open it in Word, remove its password, and add it again.", new[] { "El documento está protegido con contraseña. Ábrelo en Word, quítale la contraseña y vuelve a añadirlo.", "O documento está protegido por senha. Abra-o no Word, remova a senha e adicione-o de novo." } },
+            { "Word couldn't convert the document: {0}", new[] { "Word no pudo convertir el documento: {0}", "O Word não conseguiu converter o documento: {0}" } },
             { "The PIN is wrong.", new[] { "El PIN no es correcto.", "O PIN está errado." } },
             { "The card's PIN is blocked.", new[] { "El PIN de la tarjeta está bloqueado.", "O PIN do cartão está bloqueado." } },
             { "The card couldn't be read.", new[] { "No se pudo leer la tarjeta.", "Não foi possível ler o cartão." } },
@@ -104,7 +111,7 @@ namespace PdfToolSigning
 
         /// <summary>
         /// Answer a request from the web app. action is "certs", "inspect", "check", "sign",
-        /// "timestamp", "validation" or "trust";
+        /// "timestamp", "validation", "trust" or "convert" (a Word document to PDF);
         /// body holds form-encoded fields. Returns the HTTP status; json gets the reply.
         /// </summary>
         public static int Handle(string action, string body, out string json)
@@ -157,6 +164,12 @@ namespace PdfToolSigning
                 if (action == "trust")
                 {
                     json = TrustReport(form);
+                    return 200;
+                }
+                if (action == "convert")
+                {
+                    byte[] pdf = Documents.ToPdf(Field(form, "name"), FromBase64(Field(form, "data")));
+                    json = "{\"pdf\":" + Json(Convert.ToBase64String(pdf)) + "}";
                     return 200;
                 }
                 json = Error("request", T("Unknown signing request."));
@@ -916,6 +929,168 @@ namespace PdfToolSigning
         }
 
         const X509KeyStorageFlags EphemeralKeySet = (X509KeyStorageFlags)32;
+
+        // ---- Word documents to PDF ----
+
+        /// <summary>
+        /// Documents (.docx, .doc, .odt, .rtf…) made into PDFs by Microsoft Word or, without
+        /// it, LibreOffice: whichever is installed does the layout, so the PDF looks as the
+        /// document does there. The document goes into a private temporary folder, deleted after.
+        /// </summary>
+        internal static class Documents
+        {
+            static readonly object Gate = new object(); // one conversion at a time
+            static readonly string[] Extensions = { ".docx", ".docm", ".doc", ".dotx", ".dot", ".odt", ".rtf" };
+            const string NoPassword = "#PDF Tool: no password#"; // makes Word fail instead of asking for one
+
+            public static byte[] ToPdf(string name, byte[] data)
+            {
+                string ext = Path.GetExtension(name ?? "").ToLowerInvariant();
+                if (Array.IndexOf(Extensions, ext) < 0) throw new SigningException("request", T("This kind of document can't be converted."));
+                string dir = Path.Combine(Path.GetTempPath(), "PDFTool-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(dir);
+                try
+                {
+                    string input = Path.Combine(dir, "document" + ext);
+                    string output = Path.Combine(dir, "document.pdf");
+                    File.WriteAllBytes(input, data);
+                    lock (Gate)
+                    {
+                        string soffice = FindLibreOffice();
+                        Type word = Type.GetTypeFromProgID("Word.Application");
+                        if (word == null && soffice == null)
+                            throw new SigningException("no-converter", T("To add Word documents, PDF Tool needs Microsoft Word or LibreOffice installed on this computer."));
+                        if (word != null)
+                        {
+                            try
+                            {
+                                WithWord(word, input, output);
+                            }
+                            catch (SigningException)
+                            {
+                                if (soffice == null || File.Exists(output)) throw;
+                            }
+                        }
+                        if (!File.Exists(output)) WithLibreOffice(soffice, dir, input);
+                    }
+                    if (!File.Exists(output)) throw new SigningException("convert", T("The document couldn't be converted to PDF."));
+                    return File.ReadAllBytes(output);
+                }
+                finally
+                {
+                    try { Directory.Delete(dir, true); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+
+            /// Word, through COM, on a thread of its own (Office wants a single-threaded apartment).
+            static void WithWord(Type type, string input, string output)
+            {
+                Exception failure = null;
+                var thread = new Thread(() =>
+                {
+                    object app = null, docs = null, doc = null;
+                    try
+                    {
+                        app = Activator.CreateInstance(type);
+                        Set(app, "Visible", false);
+                        Set(app, "DisplayAlerts", 0); // wdAlertsNone
+                        try { Set(app, "AutomationSecurity", 3); } // msoAutomationSecurityForceDisable: no macros run
+                        catch (Exception) { }
+                        docs = Get(app, "Documents");
+                        object m = Type.Missing;
+                        // Open(FileName, ConfirmConversions, ReadOnly, AddToRecentFiles, PasswordDocument, PasswordTemplate,
+                        //      Revert, WritePasswordDocument, WritePasswordTemplate, Format, Encoding, Visible, OpenAndRepair,
+                        //      DocumentDirection, NoEncodingDialog)
+                        doc = Call(docs, "Open", input, false, true, false, NoPassword, NoPassword, true, m, m, m, m, false, false, m, true);
+                        // ExportAsFixedFormat(OutputFileName, ExportFormat = PDF, OpenAfterExport, OptimizeFor = print,
+                        //      Range = whole document, From, To, Item = content, IncludeDocProps, KeepIRM,
+                        //      CreateBookmarks = from headings, DocStructureTags, BitmapMissingFonts, UseISO19005_1)
+                        Call(doc, "ExportAsFixedFormat", output, 17, false, 0, 0, 1, 1, 0, true, true, 1, true, true, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                    }
+                    finally
+                    {
+                        if (doc != null)
+                        {
+                            try { Call(doc, "Close", 0); } // wdDoNotSaveChanges
+                            catch (Exception) { }
+                            Marshal.ReleaseComObject(doc);
+                        }
+                        if (docs != null) Marshal.ReleaseComObject(docs);
+                        if (app != null)
+                        {
+                            try { Call(app, "Quit", 0); }
+                            catch (Exception) { }
+                            Marshal.ReleaseComObject(app);
+                        }
+                    }
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.IsBackground = true;
+                thread.Start();
+                if (!thread.Join(TimeSpan.FromMinutes(5))) throw new SigningException("convert", T("Word took too long to convert the document."));
+                if (failure != null)
+                {
+                    string message = failure.Message.Trim();
+                    if (message.IndexOf("password", StringComparison.OrdinalIgnoreCase) >= 0 || message.IndexOf("contrase", StringComparison.OrdinalIgnoreCase) >= 0 || message.IndexOf("senha", StringComparison.OrdinalIgnoreCase) >= 0)
+                        throw new SigningException("convert", T("The document is password-protected. Open it in Word, remove its password, and add it again."));
+                    throw new SigningException("convert", T("Word couldn't convert the document: {0}", message));
+                }
+            }
+
+            static void WithLibreOffice(string soffice, string dir, string input)
+            {
+                // A profile of its own, so a LibreOffice that's already open doesn't get in the way.
+                string profile = new Uri(Path.Combine(dir, "profile")).AbsoluteUri;
+                var info = new System.Diagnostics.ProcessStartInfo(soffice,
+                    "-env:UserInstallation=" + profile + " --headless --norestore --convert-to pdf --outdir \"" + dir + "\" \"" + input + "\"")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                using (var process = System.Diagnostics.Process.Start(info))
+                {
+                    if (!process.WaitForExit(5 * 60 * 1000))
+                    {
+                        try { process.Kill(); }
+                        catch (Exception) { }
+                        throw new SigningException("convert", T("LibreOffice took too long to convert the document."));
+                    }
+                }
+            }
+
+            static string FindLibreOffice()
+            {
+                foreach (var folder in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+                {
+                    string root = Environment.GetFolderPath(folder);
+                    if (string.IsNullOrEmpty(root)) continue;
+                    string path = Path.Combine(root, "LibreOffice", "program", "soffice.exe");
+                    if (File.Exists(path)) return path;
+                }
+                return null;
+            }
+
+            static object Call(object target, string name, params object[] args)
+            {
+                return target.GetType().InvokeMember(name, System.Reflection.BindingFlags.InvokeMethod, null, target, args);
+            }
+
+            static object Get(object target, string name)
+            {
+                return target.GetType().InvokeMember(name, System.Reflection.BindingFlags.GetProperty, null, target, null);
+            }
+
+            static void Set(object target, string name, object value)
+            {
+                target.GetType().InvokeMember(name, System.Reflection.BindingFlags.SetProperty, null, target, new[] { value });
+            }
+        }
 
         // ---- Errors ----
 

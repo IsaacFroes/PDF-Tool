@@ -26,6 +26,7 @@ DEFAULT_PORT = 8737
 PING_PATH = "/__pdftool_ping"
 SIGN_PREFIX = "/__pdftool_sign/"
 MAX_SIGN_REQUEST = 4 * 1024 * 1024  # a digest, or a .pfx file sent as base64
+MAX_CONVERT_REQUEST = 160 * 1024 * 1024  # a Word document sent as base64
 
 SIGN_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
@@ -98,7 +99,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if not 0 <= length <= MAX_SIGN_REQUEST:
+        if not 0 <= length <= (MAX_CONVERT_REQUEST if action == "convert" else MAX_SIGN_REQUEST):
             self.send_error(413)
             return
         body = self.rfile.read(length)

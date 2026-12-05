@@ -8,11 +8,12 @@ import {
   addSignatureFields, signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
   stampLanguage,
 } from './sign.js';
-import { t, tn, formatBytes, formatDay } from './i18n.js';
+import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
 import { visualSize } from './geometry.js';
 import { decryptPdf, protectPdf } from './crypt.js';
+import { Shrinker, SizeError } from './compress.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
 import {
   $, clamp, normAngle, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
@@ -69,6 +70,7 @@ export function openSaveDialog({ sign = false } = {}) {
   $('#pn-size').value = p.pnSize;
   setScopeControls('save');
   saveProtect.reset(inheritedPassword(pagesToSave()));
+  saveSize.reset();
   openSignOptions(sign);
   renderOthers();
   updateSaveProtectNote();
@@ -91,6 +93,8 @@ saveForm.addEventListener('submit', async (e) => {
     pnSize: Math.min(48, Math.max(6, Number($('#pn-size').value) || 10)),
   };
   prefs.set('save', pn);
+  const maxSize = saveSize.chosen();
+  if (maxSize === undefined) return; // the problem is shown in the dialog
   const password = saveProtect.chosen();
   if (password === undefined) return; // the problem is shown in the dialog
   const options = {
@@ -98,6 +102,7 @@ saveForm.addEventListener('submit', async (e) => {
     author: $('#meta-author').value.trim(),
     pageNumbers: pn.pnOn ? { format: pn.pnFormat, position: pn.pnPos, start: pn.pnStart, size: pn.pnSize } : null,
     password,
+    maxSize,
   };
   showOthersError(null);
   const fields = othersForSave(pages);
@@ -121,48 +126,76 @@ saveForm.addEventListener('submit', async (e) => {
 });
 
 /**
- * Create the PDF and save it. options: { title, author, pageNumbers, password }
- * (password: needed to open the PDF, or null for none); signing: { signer,
- * options } to sign it first; fields: empty signature fields to add when not
- * signing (see signPdf).
+ * Create the PDF and save it. options: { title, author, pageNumbers, password,
+ * maxSize } (password: needed to open the PDF, or null for none; maxSize: see
+ * sizeControls, or null for no limit); signing: { signer, options } to sign it
+ * first; fields: empty signature fields to add when not signing (see signPdf).
  */
 async function savePdf(pages, name, handle, options = {}, signing = null, fields = []) {
   const notes = [];
   try {
+    let shrunk = null;
     const bytes = await withBusy(t('Creating {name}…', { name }), async (progress) => {
-      const { bytes: base, unlockWith } = await pdfToSave(pages, options, signing, progress);
-      if (!signing) return fields.length ? addSignatureFields(base, fields, unlockWith) : base;
-      progress(0.9, isCardSigner(signing.signer) ? t('Signing with your card… If Windows asks for your PIN, enter it in its window.') : t('Signing…'));
-      return signPdf(base, signing.signer, {
-        ...signing.options,
-        unlockWith,
-        onNote: (message) => notes.push(message),
-        onTimestampError: (message) =>
-          confirmDialog({
-            title: t('No timestamp'),
-            message: t('The signature is ready, but it couldn’t be timestamped. {reason}\n\nSave it without a timestamp? The signature is still valid; its time is then your computer’s.', { reason: message }),
-            okText: t('Save without timestamp'),
-          }),
+      const made = await pdfToSave(pages, options, signing, progress);
+      // Protected, then signed or given its signature fields.
+      const finish = async (bytes) => {
+        if (made.password) {
+          progress(0.85, t('Protecting it with the password…'));
+          bytes = await protectPdf(bytes, made.password);
+        }
+        if (!signing) return fields.length ? addSignatureFields(bytes, fields, made.unlockWith) : bytes;
+        progress(0.9, isCardSigner(signing.signer) ? t('Signing with your card… If Windows asks for your PIN, enter it in its window.') : t('Signing…'));
+        return signPdf(bytes, signing.signer, {
+          ...signing.options,
+          unlockWith: made.unlockWith,
+          onNote: (message) => notes.push(message),
+          onTimestampError: (message) =>
+            confirmDialog({
+              title: t('No timestamp'),
+              message: t('The signature is ready, but it couldn’t be timestamped. {reason}\n\nSave it without a timestamp? The signature is still valid; its time is then your computer’s.', { reason: message }),
+              okText: t('Save without timestamp'),
+            }),
+        });
+      };
+      const max = options.maxSize;
+      if (!max) return finish(made.bytes);
+      if (made.kept?.signatures.count) {
+        // Made smaller, it would be a new PDF, which can't keep the signatures.
+        const out = await finish(made.bytes);
+        if (out.length > max.bytes) {
+          throw new Error(t('“{name}” is signed, and making it smaller would break its signatures. It is {size}, more than the {max} allowed.', { name: made.kept.name, size: formatBytes(out.length), max: max.label }));
+        }
+        return out;
+      }
+      shrunk = await fitToSize(made.bytes, max, finish, {
+        progress,
+        reserve: sizeReserve(signing, fields, made.password),
+        // A page made into an image loses its form fields, the one to sign in included.
+        allowPages: signing?.options.field ? null : askPagesAsImages(name, max),
       });
+      return shrunk.bytes;
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
     if (handle) await writeToHandle(handle, blob);
     else downloadBlob(blob, name);
     const params = { name: handle?.name ?? name, pages: tn(pages.length, '{n} page', '{n} pages'), size: formatBytes(blob.size) };
     const saved = signing ? t('Signed and saved {name} · {pages} · {size}', params) : t('Saved {name} · {pages} · {size}', params);
-    toast(options.password ? `${saved} · ${t('with a password')}` : saved, { type: 'success' });
+    toast([saved, options.password && t('with a password'), shrunkNote(shrunk)].filter(Boolean).join(' · '), { type: 'success' });
     for (const note of notes) toast(note, { timeout: 15000 });
     return true;
   } catch (err) {
     if (err?.code === 'cancelled') toast(t('Signing was cancelled, so the PDF wasn’t saved.'));
+    else if (err instanceof SizeError) toast(sizeErrorMessage(err, options.maxSize), { type: 'error', timeout: 20000 });
     else reportError(signing ? t('Couldn’t sign the PDF') : t('Couldn’t create the PDF'), err);
     return false;
   }
 }
 
 /**
- * The PDF to save, before it's signed or gets signature fields: { bytes,
- * unlockWith }, where unlockWith opens it when it's protected (see signPdf).
+ * The PDF to save, before it's protected, and signed or given signature
+ * fields: { bytes, password, unlockWith, kept }. password: to protect it with,
+ * or null; unlockWith: what opens it once protected (see signPdf); kept: the
+ * file it is, when that's kept as it is (bytes then is that file, protection and all).
  */
 async function pdfToSave(pages, options, signing, progress) {
   const password = options.password ?? null;
@@ -171,11 +204,11 @@ async function pdfToSave(pages, options, signing, progress) {
   // protected file is kept as it is only for its signatures: otherwise it gets
   // the AES-256 protection the Save dialog promises.
   if (original && keepsProtection(original, password) && (original.signatures.count || (signing && !original.protection))) {
-    return { bytes: await readSource(original), unlockWith: original.protection?.crypt ?? '' };
+    return { bytes: await readSource(original), password: null, unlockWith: original.protection?.crypt ?? '', kept: original };
   }
   let bytes;
   if (original && !original.signatures.count && (original.protection || password)) {
-    // The same file, unprotected (and protected again below): only its protection changes.
+    // The same file, unprotected (and protected again later): only its protection changes.
     bytes = await readSource(original);
     if (original.protection) bytes = await decryptPdf(bytes, original.protection.crypt);
   } else if (signing) {
@@ -185,11 +218,7 @@ async function pdfToSave(pages, options, signing, progress) {
   } else {
     bytes = await buildPdf(pages, { ...options, onProgress: progress });
   }
-  if (password) {
-    progress(0.85, t('Protecting it with the password…'));
-    bytes = await protectPdf(bytes, password);
-  }
-  return { bytes, unlockWith: password ?? '' };
+  return { bytes, password, unlockWith: password ?? '', kept: null };
 }
 
 /**
@@ -364,6 +393,149 @@ function updateSaveProtectNote() {
   } else {
     saveProtect.note(passwordNote(pages, changes.password));
   }
+}
+
+// ---- File size (part of the Save and Split dialogs) ----
+
+const SIZE_DEFAULTS = { on: false, mb: 10 };
+
+/**
+ * The file size controls of a dialog, their ids starting with prefix: a box to
+ * tick to keep PDFs under a maximum size, the size in MB, a note and errors.
+ * The choice is remembered, for both dialogs. 1 MB is 1,000,000 bytes, so a
+ * file fits whichever way a server counts its megabytes.
+ */
+function sizeControls(prefix) {
+  const els = {
+    group: $(`#${prefix}-group`),
+    on: $(`#${prefix}-on`),
+    fields: $(`#${prefix}-fields`),
+    mb: $(`#${prefix}-mb`),
+    error: $(`#${prefix}-error`),
+  };
+  const showError = (message) => {
+    els.error.hidden = !message;
+    els.error.textContent = message ?? '';
+    if (message) {
+      els.group.open = true;
+      els.error.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const sync = () => {
+    els.fields.hidden = !els.on.checked;
+  };
+  els.on.addEventListener('change', () => {
+    showError(null);
+    sync();
+    if (els.on.checked) {
+      els.group.open = true;
+      els.mb.focus();
+      els.mb.select();
+    }
+  });
+  els.mb.addEventListener('input', () => showError(null));
+
+  return {
+    reset() {
+      const p = prefs.get('size', SIZE_DEFAULTS);
+      els.on.checked = p.on;
+      els.mb.value = p.mb;
+      els.group.open = p.on;
+      showError(null);
+      sync();
+    },
+    /** The maximum chosen, { bytes, label }; null for none, or undefined after showing what's wrong. */
+    chosen() {
+      const mb = Number(els.mb.value);
+      if (!els.on.checked) {
+        prefs.set('size', { on: false, mb: mb >= 0.1 ? mb : prefs.get('size', SIZE_DEFAULTS).mb });
+        return null;
+      }
+      if (!(mb >= 0.1)) {
+        showError(t('Type the maximum size in MB, such as 10 or 2.5. It can’t be less than 0.1 MB.'));
+        els.mb.focus();
+        return undefined;
+      }
+      prefs.set('size', { on: true, mb });
+      return { bytes: Math.floor(mb * 1e6), label: `${formatNumber(mb, { maximumFractionDigits: 2 })} MB` };
+    },
+  };
+}
+
+const saveSize = sizeControls('size');
+
+/**
+ * finish(bytes) at most max.bytes long, making bytes smaller only as much as
+ * needed for that: { bytes, from, how } (see Shrinker). finish adds what
+ * comes after (a password, a signature), about reserve bytes; if that turns
+ * out to be more, the PDF is made smaller again. Rejects with SizeError.
+ */
+async function fitToSize(bytes, max, finish, { progress, reserve = 0, allowPages = null }) {
+  const shrinker = new Shrinker(bytes, { allowPages, onProgress: progress, labels: SHRINK_LABELS });
+  let target = max.bytes - reserve;
+  let added = reserve;
+  for (let attempt = 0; ; attempt++) {
+    let small;
+    try {
+      small = await shrinker.fit(target);
+    } catch (err) {
+      if (err instanceof SizeError) throw new SizeError(err.smallest + added);
+      throw err;
+    }
+    const out = await finish(small.bytes);
+    if (out.length <= max.bytes) return { bytes: out, from: bytes.length, how: small.how };
+    added = out.length - small.bytes.length;
+    if (attempt === 3) throw new SizeError(out.length);
+    target = Math.min(target, max.bytes - added) - 4096 - Math.round(max.bytes * 0.005);
+  }
+}
+
+const SHRINK_LABELS = {
+  packing: t('Making it smaller…'),
+  saving: t('Making it smaller…'),
+  images: (i, n) => t('Making its images lighter ({n} of {total})…', { n: i, total: n }),
+  pages: (i, n) => t('Turning page {n} of {total} into an image…', { n: i, total: n }),
+};
+
+/** About how much a password, a signature and signature fields add to a PDF. */
+function sizeReserve(signing, fields, password) {
+  let n = fields.length * 3000 + (password ? 4096 : 0);
+  if (signing) {
+    const o = signing.options;
+    const signature = 2 * (o.tsa ? 24576 : 16384);
+    n += signature + 16000 + (o.image?.bytes?.length ?? 0) + (o.fields?.length ?? 0) * 3000;
+    if (o.ltv) n += 60000 + (o.tsa ? signature : 0);
+  }
+  return n;
+}
+
+/**
+ * A question for Shrinker's allowPages: whether the pages of the PDF named
+ * name may be made into images to fit max. With once, a shared answer: asked
+ * once, for all the PDFs that need it.
+ */
+function askPagesAsImages(name, max, once = null) {
+  const ask = (smallest) =>
+    confirmDialog({
+      title: t('Turn the pages into images?'),
+      message: t('Even with its images made lighter, “{name}” is {size}, more than the {max} allowed.\n\nPDF Tool can still make it fit by turning each page into an image. The pages look the same, but their text can no longer be selected, searched or copied, and links, bookmarks and form fields are lost.', { name, size: formatBytes(smallest), max: max.label }),
+      okText: t('Turn the pages into images'),
+    });
+  if (!once) return ask;
+  return (smallest) => (once.answer ??= ask(smallest));
+}
+
+/** What making it smaller did, for the toast after saving; '' when nothing. */
+function shrunkNote(shrunk) {
+  if (!shrunk || shrunk.how === 'none') return '';
+  const from = formatBytes(shrunk.from);
+  return shrunk.how === 'pages' ? t('made smaller from {size}, its pages as images', { size: from }) : t('made smaller from {size}', { size: from });
+}
+
+function sizeErrorMessage(err, max) {
+  const params = { name: err.file, max: max.label, size: formatBytes(err.smallest) };
+  if (err.file) return t('PDF Tool can’t make “{name}” {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or put fewer pages in each file.', params);
+  return t('PDF Tool can’t make it {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or save fewer pages.', params);
 }
 
 // ---- Digital signature (part of the Save dialog) ----
@@ -1204,6 +1376,7 @@ export function openSplitDialog() {
   showFolderOption(splitDlg);
   if (!supportsFolderPicker) splitForm.elements['split-out'].value = 'zip';
   splitProtect.reset(inheritedPassword(state.pages));
+  splitSize.reset();
   updateSplitPreview();
   splitDlg.showModal();
 }
@@ -1216,6 +1389,7 @@ function currentSplit() {
 const splitFileName = (prefix, part) => `${prefix}_${labelForFile(part.label)}.pdf`;
 
 const splitProtect = passwordControls('split-protect');
+const splitSize = sizeControls('split-size');
 
 function updateSplitPreview() {
   splitProtect.note(passwordNote(state.pages, splitProtect.typed()));
@@ -1249,6 +1423,8 @@ splitForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const plan = currentSplit();
   if (plan.error) return;
+  const maxSize = splitSize.chosen();
+  if (maxSize === undefined) return; // the problem is shown in the dialog
   const password = splitProtect.chosen();
   if (password === undefined) return; // the problem is shown in the dialog
   const toFolder = splitForm.elements['split-out'].value === 'folder';
@@ -1265,22 +1441,40 @@ splitForm.addEventListener('submit', async (e) => {
   const prefix = sanitizeFileName($('#split-prefix').value, t('part'));
   const pages = state.pages.slice();
   try {
+    let shrunk = 0;
     await withBusy(t('Splitting…'), async (progress) => {
       const files = [];
+      const once = {}; // whether pages may become images is asked once, for all the files
       for (let k = 0; k < plan.parts.length; k++) {
-        progress((k / plan.parts.length) * 0.9, t('Creating file {n} of {total}…', { n: k + 1, total: plan.parts.length }));
+        const creating = t('Creating file {n} of {total}…', { n: k + 1, total: plan.parts.length });
+        progress((k / plan.parts.length) * 0.9, creating);
+        const name = splitFileName(prefix, plan.parts[k]);
+        const finish = (bytes) => (password ? protectPdf(bytes, password) : bytes);
         let bytes = await buildPdf(plan.parts[k].indices.map((i) => pages[i]));
-        if (password) bytes = await protectPdf(bytes, password);
-        files.push({ name: splitFileName(prefix, plan.parts[k]), blob: new Blob([bytes], { type: 'application/pdf' }) });
+        if (maxSize) {
+          // Each file's own progress, within its share of the bar.
+          const within = (f, label) => progress(((k + clamp(f ?? 0, 0, 1)) / plan.parts.length) * 0.9, label && `${creating} ${label}`);
+          const fit = await fitToSize(bytes, maxSize, finish, { progress: within, reserve: password ? 4096 : 0, allowPages: askPagesAsImages(name, maxSize, once) }).catch((err) => {
+            if (err instanceof SizeError) err.file = name;
+            throw err;
+          });
+          if (fit.how !== 'none') shrunk++;
+          bytes = fit.bytes;
+        } else {
+          bytes = await finish(bytes);
+        }
+        files.push({ name, blob: new Blob([bytes], { type: 'application/pdf' }) });
       }
       uniqueNames(files);
       await deliverFiles(files, dir, t('{name}_split.zip', { name: prefix }), progress);
     });
     const n = plan.parts.length;
     const done = dir ? tn(n, 'Split into {n} file in “{folder}”', 'Split into {n} files in “{folder}”', { folder: dir.name }) : tn(n, 'Split into {n} file', 'Split into {n} files');
-    toast(password ? `${done} · ${t('with a password')}` : done, { type: 'success' });
+    const smaller = shrunk && tn(shrunk, '{n} made smaller to fit {max}', '{n} made smaller to fit {max}', { max: maxSize.label });
+    toast([done, password && t('with a password'), smaller].filter(Boolean).join(' · '), { type: 'success' });
   } catch (err) {
-    reportError(t('Couldn’t split the PDF'), err);
+    if (err instanceof SizeError) toast(sizeErrorMessage(err, maxSize), { type: 'error', timeout: 20000 });
+    else reportError(t('Couldn’t split the PDF'), err);
   }
 });
 

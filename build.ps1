@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
-  Builds the shareable Windows version of PDF Tool into the dist folder.
+  Builds the shareable versions of PDF Tool (Windows, macOS, Linux) into the dist folder.
 
 .DESCRIPTION
   Creates:
     dist\PDF-Tool-<version>-Setup.exe     installer (per user, no admin rights needed)
     dist\PDF-Tool-<version>-portable.zip  unzip anywhere and run "PDF Tool.exe"
+    dist\PDF-Tool-<version>-mac-linux.tar.gz  for macOS and Linux (runs server.py)
     dist\SHA256SUMS.txt                   checksums of the files above
 
   Uses only what ships with Windows 10 and 11: PowerShell and the .NET Framework 4
@@ -58,6 +59,61 @@ function New-Zip {
     }
 }
 
+# The macOS and Linux package is a .tar.gz, which keeps the "executable" mark that
+# its start scripts need (Windows' ZIP writer can't record it). Plain ustar format.
+function New-TarGz {
+    param([string]$Source, [string]$Destination, [string]$Prefix, [string[]]$Executable = @())
+    $source = (Resolve-Path $Source).Path.TrimEnd('\')
+    $mtime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $file = [IO.File]::Create($Destination)
+    $gzip = New-Object IO.Compression.GZipStream($file, [IO.Compression.CompressionLevel]::Optimal)
+    try {
+        $writeHeader = {
+            param([string]$Name, [long]$Size, [string]$Mode, [string]$Type)
+            $header = New-Object byte[] 512
+            $put = {
+                param([string]$Text, [int]$Offset, [int]$Length)
+                $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+                if ($bytes.Length -gt $Length) { throw "Path too long for the tar file: $Text" }
+                [Array]::Copy($bytes, 0, $header, $Offset, $bytes.Length)
+            }
+            & $put $Name 0 100
+            & $put "$Mode`0" 100 8
+            & $put "0000000`0" 108 8
+            & $put "0000000`0" 116 8
+            & $put ([Convert]::ToString($Size, 8).PadLeft(11, '0') + "`0") 124 12
+            & $put ([Convert]::ToString($mtime, 8).PadLeft(11, '0') + "`0") 136 12
+            & $put '        ' 148 8
+            & $put $Type 156 1
+            & $put "ustar`0" 257 6
+            & $put '00' 263 2
+            $sum = 0
+            foreach ($b in $header) { $sum += $b }
+            & $put ([Convert]::ToString($sum, 8).PadLeft(6, '0') + "`0 ") 148 8
+            $gzip.Write($header, 0, 512)
+        }
+        & $writeHeader $Prefix 0 '0000755' '5'
+        Get-ChildItem $source -Recurse | Sort-Object FullName | ForEach-Object {
+            $name = $Prefix + $_.FullName.Substring($source.Length + 1).Replace('\', '/')
+            if ($_.PSIsContainer) {
+                & $writeHeader "$name/" 0 '0000755' '5'
+                return
+            }
+            $data = [IO.File]::ReadAllBytes($_.FullName)
+            $mode = if ($Executable -contains $_.Name) { '0000755' } else { '0000644' }
+            & $writeHeader $name $data.Length $mode '0'
+            $gzip.Write($data, 0, $data.Length)
+            $pad = (512 - $data.Length % 512) % 512
+            if ($pad) { $gzip.Write((New-Object byte[] $pad), 0, $pad) }
+        }
+        $gzip.Write((New-Object byte[] 1024), 0, 1024)
+    }
+    finally {
+        $gzip.Dispose()
+        $file.Dispose()
+    }
+}
+
 function Invoke-Csc {
     param([string]$Out, [string[]]$Sources, [string[]]$Options = @())
     $cscArgs = @(
@@ -100,6 +156,19 @@ Write-Step 'Creating the portable ZIP'
 $portable = Join-Path $distDir "PDF-Tool-$Version-portable.zip"
 New-Zip -Source $stage -Destination $portable -Prefix 'PDF Tool/'
 
+Write-Step 'Creating the macOS and Linux package'
+$unixStage = Join-Path $buildDir 'mac-linux'
+New-Item -ItemType Directory $unixStage | Out-Null
+Copy-Item (Join-Path $root 'app') $unixStage -Recurse
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'server.py') $unixStage
+# Git may check scripts out with Windows line endings, which sh can't run.
+$startScript = (Get-Content (Join-Path $packaging 'start.sh') -Raw).Replace("`r`n", "`n")
+$utf8 = New-Object Text.UTF8Encoding($false)
+foreach ($name in 'start.sh', 'Start PDF Tool.command') {
+    [IO.File]::WriteAllText((Join-Path $unixStage $name), $startScript, $utf8)
+}
+New-TarGz -Source $unixStage -Destination (Join-Path $distDir "PDF-Tool-$Version-mac-linux.tar.gz") -Prefix 'PDF Tool/' -Executable 'start.sh', 'Start PDF Tool.command'
+
 Write-Step 'Compiling the uninstaller and installer'
 $installerOptions = @(
     '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
@@ -117,4 +186,4 @@ Get-ChildItem $distDir -File |
     Set-Content (Join-Path $distDir 'SHA256SUMS.txt') -Encoding ASCII
 
 Write-Step "Done. Files in $distDir"
-Get-ChildItem $distDir -File | ForEach-Object { '    {0,-34} {1,8:N0} KB' -f $_.Name, ($_.Length / 1KB) }
+Get-ChildItem $distDir -File | ForEach-Object { '    {0,-38} {1,8:N0} KB' -f $_.Name, ($_.Length / 1KB) }

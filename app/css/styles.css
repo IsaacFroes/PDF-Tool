@@ -712,6 +712,9 @@ dialog::backdrop { background: var(--scrim); }
 /* Digital signature */
 .sign-options { display: grid; gap: 12px; }
 .protect-fields { display: grid; gap: 12px; }
+.size-fields { display: grid; gap: 10px; }
+.field > .size-input { display: flex; align-items: center; gap: 8px; font-size: inherit; font-weight: 400; margin: 0; color: var(--text-2); }
+.size-input input { width: 110px; }
 .sign-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: -6px; }
 .field-label { font-size: 12.5px; font-weight: 550; color: var(--text-2); }
 .cert-list { display: grid; gap: 6px; }

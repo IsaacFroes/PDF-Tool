@@ -30,6 +30,7 @@ static class Launcher
     const string PingReply = "pdftool";
     const string SignPrefix = "/__pdftool_sign/";
     const int MaxSignRequest = 4 * 1024 * 1024; // a digest, or a .pfx file sent as base64
+    const int MaxConvertRequest = 160 * 1024 * 1024; // a Word document sent as base64
 
     // How long to keep serving with no window open: before the first window has
     // loaded, and after the last one closed (long enough to survive a reload).
@@ -277,7 +278,7 @@ static class Launcher
             Reply(stream, 403, "Forbidden");
             return;
         }
-        if (!int.TryParse(HeaderValue(lines, "Content-Length") ?? "0", out length) || length < 0 || length > MaxSignRequest)
+        if (!int.TryParse(HeaderValue(lines, "Content-Length") ?? "0", out length) || length < 0 || length > (action == "convert" ? MaxConvertRequest : MaxSignRequest))
         {
             Reply(stream, 413, "Payload Too Large");
             return;

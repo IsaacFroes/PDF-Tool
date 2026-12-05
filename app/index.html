@@ -52,7 +52,7 @@
       <button class="icon-btn sidebar-toggle" id="btn-sidebar" title="Show files panel" aria-label="Show files panel"><svg class="icon"><use href="#i-panel"/></svg></button>
       <div class="brand"><svg class="icon"><use href="#i-logo"/></svg><span>PDF Tool</span></div>
       <div class="topbar-actions">
-        <button class="btn" id="btn-add" title="Add PDFs or images (Ctrl+O)"><svg class="icon"><use href="#i-file-plus"/></svg><span class="label">Add files</span></button>
+        <button class="btn" id="btn-add" title="Add PDFs, images or Word documents (Ctrl+O)"><svg class="icon"><use href="#i-file-plus"/></svg><span class="label">Add files</span></button>
         <button class="btn" id="btn-blank" title="Add a blank page at the end"><svg class="icon"><use href="#i-file"/></svg><span class="label">Blank page</span></button>
         <span class="divider"></span>
         <button class="icon-btn" id="btn-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
@@ -144,11 +144,11 @@
         <div class="empty" id="empty">
           <button class="dropzone" id="dropzone" type="button">
             <span class="dropzone-icon"><svg class="icon"><use href="#i-upload"/></svg></span>
-            <strong>Drop PDFs or images here</strong>
+            <strong>Drop PDFs, images or Word documents here</strong>
             <span>or click to choose files</span>
           </button>
           <ul class="features">
-            <li>Merge PDFs</li><li>Drag to reorder</li><li>Rotate pages</li><li>Split into files</li><li>Images to PDF pages</li><li>Pages to images</li><li>Sign with a certificate or DNIe</li>
+            <li>Merge PDFs</li><li>Drag to reorder</li><li>Rotate pages</li><li>Split into files</li><li>Images to PDF pages</li><li>Word to PDF</li><li>Pages to images</li><li>Sign with a certificate or DNIe</li>
           </ul>
         </div>
         <div class="grid" id="grid" role="listbox" aria-multiselectable="true" aria-label="Pages"></div>
@@ -161,7 +161,7 @@
     </footer>
   </div>
 
-  <input type="file" id="file-input" multiple accept=".pdf,application/pdf,image/*" hidden>
+  <input type="file" id="file-input" multiple accept=".pdf,application/pdf,image/*,.docx,.docm,.dotx,.doc,.dot,.odt,.rtf" hidden>
   <div class="menu" id="ctx-menu" role="menu" hidden></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
   <div class="busy" id="busy" hidden>
@@ -218,6 +218,18 @@
           <div class="group-body">
             <label class="field"><span>Title</span><input id="meta-title" placeholder="Optional"></label>
             <label class="field"><span>Author</span><input id="meta-author" placeholder="Optional"></label>
+          </div>
+        </details>
+        <details class="group" id="size-group">
+          <summary>File size</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="size-on"> Keep the PDF under a maximum size</label>
+            <div class="size-fields" id="size-fields" hidden>
+              <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
+              <p class="hint">PDF Tool makes it only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Its text stays text.</p>
+            </div>
+            <p class="sign-note" id="size-note" hidden></p>
+            <p class="field-error" id="size-error" role="alert" hidden></p>
           </div>
         </details>
         <details class="group" id="protect-group">
@@ -371,6 +383,18 @@
           <label class="radio"><input type="radio" name="split-out" value="zip" checked> One ZIP file</label>
           <label class="radio" data-needs-folder><input type="radio" name="split-out" value="folder"> Separate files in a folder…</label>
         </fieldset>
+        <details class="group" id="split-size-group">
+          <summary>File size</summary>
+          <div class="group-body">
+            <label class="checkbox"><input type="checkbox" id="split-size-on"> Keep each PDF under a maximum size</label>
+            <div class="size-fields" id="split-size-fields" hidden>
+              <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="split-size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
+              <p class="hint">PDF Tool makes each one only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Their text stays text.</p>
+            </div>
+            <p class="sign-note" id="split-size-note" hidden></p>
+            <p class="field-error" id="split-size-error" role="alert" hidden></p>
+          </div>
+        </details>
         <details class="group" id="split-protect-group">
           <summary>Password</summary>
           <div class="group-body">

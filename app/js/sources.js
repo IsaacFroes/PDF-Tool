@@ -3,6 +3,7 @@
 import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
 import { readProtection, unlock, loadUnlocked } from './crypt.js';
+import { DOCUMENT_EXT, documentToPdf } from './documents.js';
 import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { openSignatures } from './signatures.js';
@@ -15,6 +16,7 @@ const IMAGE_EXT = /\.(jpe?g|jfif|png|gif|webp|bmp|avif|svg|ico)$/i;
 export function fileKind(file) {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf';
   if (file.type.startsWith('image/') || IMAGE_EXT.test(file.name)) return 'image';
+  if (DOCUMENT_EXT.test(file.name)) return 'document';
   return null;
 }
 
@@ -26,12 +28,13 @@ export async function loadFiles(files, { imageLayout, onProgress, onError }) {
   const pages = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    onProgress?.(i / files.length, t('Opening {name}…', { name: file.name }));
+    const kind = fileKind(file);
+    onProgress?.(i / files.length, kind === 'document' ? t('Converting {name} to PDF…', { name: file.name }) : t('Opening {name}…', { name: file.name }));
     try {
-      const kind = fileKind(file);
       if (kind === 'pdf') pages.push(...(await loadPdf(file)));
       else if (kind === 'image') pages.push(await loadImage(file, imageLayout));
-      else throw new Error(t('Unsupported file type. Use PDF, JPG, PNG, WEBP, GIF or BMP files.'));
+      else if (kind === 'document') pages.push(...(await loadDocument(file)));
+      else throw new Error(t('Unsupported file type. Use PDFs, images (JPG, PNG, WEBP, GIF, BMP) or Word documents (DOCX, DOC, ODT, RTF).'));
     } catch (err) {
       if (err?.name !== 'AbortError') onError?.(file, err);
     }
@@ -120,6 +123,20 @@ async function loadPdf(file) {
     const page = await pdf.getPage(i + 1);
     const { width, height } = page.getViewport({ scale: 1 });
     pages.push(makePdfPage(source, i, width, height));
+  }
+  return pages;
+}
+
+// ---- Word documents ----
+
+/** A Word document's pages, from the PDF it's converted to (see documents.js). */
+async function loadDocument(file) {
+  const { bytes, exact } = await documentToPdf(file);
+  // The PDF stands in for the document, under the document's name.
+  const pdf = new File([bytes], file.name, { type: 'application/pdf', lastModified: file.lastModified });
+  const pages = await loadPdf(pdf);
+  if (!exact) {
+    toast(t('“{name}” was converted to PDF by PDF Tool itself. Its layout can differ a little from Word’s: check that its pages look right.', { name: file.name }), { timeout: 12000 });
   }
   return pages;
 }
