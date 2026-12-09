@@ -181,9 +181,10 @@ $setup = Join-Path $distDir "PDF-Tool-$Version-Setup.exe"
 Invoke-Csc -Out $setup -Sources "$packaging\installer.cs", $buildInfo -Options ($installerOptions + "/resource:$payload,PDFTool.payload.zip")
 
 Write-Step 'Writing checksums'
-Get-ChildItem $distDir -File |
-    ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
-    Set-Content (Join-Path $distDir 'SHA256SUMS.txt') -Encoding ASCII
+# Unix line endings, so "sha256sum -c SHA256SUMS.txt" works on macOS and Linux too.
+$sums = Get-ChildItem $distDir -File | Where-Object Name -ne 'SHA256SUMS.txt' |
+    ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+[IO.File]::WriteAllText((Join-Path $distDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
 
 Write-Step "Done. Files in $distDir"
 Get-ChildItem $distDir -File | ForEach-Object { '    {0,-38} {1,8:N0} KB' -f $_.Name, ($_.Length / 1KB) }
