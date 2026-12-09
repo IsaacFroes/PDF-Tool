@@ -147,7 +147,7 @@ Write-Step 'Collecting files'
 $stage = Join-Path $buildDir 'PDF Tool'
 New-Item -ItemType Directory $stage | Out-Null
 Copy-Item (Join-Path $root 'app') $stage -Recurse
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'server.py') $stage
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'server.py') $stage
 
 Write-Step 'Compiling PDF Tool.exe'
 Invoke-Csc -Out (Join-Path $stage 'PDF Tool.exe') -Sources "$packaging\launcher.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll'
@@ -160,7 +160,7 @@ Write-Step 'Creating the macOS and Linux package'
 $unixStage = Join-Path $buildDir 'mac-linux'
 New-Item -ItemType Directory $unixStage | Out-Null
 Copy-Item (Join-Path $root 'app') $unixStage -Recurse
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'server.py') $unixStage
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'server.py') $unixStage
 # Git may check scripts out with Windows line endings, which sh can't run.
 $startScript = (Get-Content (Join-Path $packaging 'start.sh') -Raw).Replace("`r`n", "`n")
 $utf8 = New-Object Text.UTF8Encoding($false)

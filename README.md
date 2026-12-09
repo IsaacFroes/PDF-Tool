@@ -286,3 +286,9 @@ needs its entries in the locale files. The Windows programs keep their own
 short tables: `Texts` in `signing.cs` (the helper's messages, in the language
 the app sends with each request) and `Lang` in `installer.cs` and
 `launcher.cs` (Windows' display language).
+
+## License
+
+PDF Tool is released under the [MIT License](LICENSE): you can use, change
+and share it freely, keeping its copyright notice. The libraries and fonts it
+includes keep their own licenses, which are in `app/vendor/licenses`.
