@@ -16,7 +16,11 @@ Download it from the [releases page](https://github.com/IsaacFroes/PDF-Tool/rele
 
 **Installer:** run `PDF-Tool-<version>-Setup.exe` and click **Install**. It
 installs for your Windows account only, so it doesn't need administrator rights.
-Afterwards, open **PDF Tool** from the Start menu (or the desktop shortcut).
+Afterwards, open **PDF Tool** from the Start menu (or the desktop shortcut). To
+update, run the new version's setup the same way. If an older version is in a
+folder only administrators can change (such as `C:\Program Files`), setup
+installs the new one for your account and asks Windows' permission once to
+remove the old copy.
 
 **Portable:** unzip `PDF-Tool-<version>-portable.zip` anywhere (for example a
 USB stick) and run `PDF Tool.exe` inside the `PDF Tool` folder. Nothing is installed.

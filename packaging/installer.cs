@@ -9,9 +9,15 @@
 // Command line:
 //   Setup.exe      [/quiet] [/dir=<folder>] [/nodesktop]
 //   Uninstall.exe  [/quiet]
+//
+// Versions before 1.7.2 could end up in a folder only administrators can change,
+// such as C:\Program Files (by running setup as administrator). Updating such a
+// copy installs for the current account instead, in the usual folder, and removes
+// the old copy with administrator permission, asked once (Setup.exe /removeold=).
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -21,6 +27,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -61,13 +68,14 @@ static class Setup
         Application.SetCompatibleTextRenderingDefault(false);
 
         bool quiet = false, desktop = true, offscreen = false;
-        string dir = null, screenshot = null;
+        string dir = null, screenshot = null, removeOld = null;
         foreach (string arg in args)
         {
             string a = arg.ToLowerInvariant();
             if (a == "/quiet" || a == "/silent" || a == "/s" || a == "--quiet") quiet = true;
             else if (a == "/nodesktop") desktop = false;
             else if (a.StartsWith("/dir=")) dir = arg.Substring(5).Trim('"');
+            else if (a.StartsWith("/removeold=")) removeOld = arg.Substring(11).Trim('"'); // run as administrator by RemoveOldCopy
             else if (a.StartsWith("/screenshot=")) screenshot = arg.Substring(12).Trim('"'); // used by build checks
             else if (a == "/offscreen") offscreen = true; // used by build checks
             else if (a.StartsWith("/lang=")) Lang.Use(a.Substring(6)); // es, pt-BR or en instead of Windows' language
@@ -75,14 +83,21 @@ static class Setup
 
         try
         {
+            if (removeOld != null) return RemoveCopy(removeOld) ? 0 : 1;
             if (!HasResource(PayloadResource)) return Uninstall(quiet);
-            string target = dir ?? InstalledDir() ?? DefaultDir;
+
+            // An installed copy this account can't change is replaced by one in the
+            // usual folder (see the top of this file).
+            string installed = InstalledDir();
+            string oldCopy = dir == null && installed != null && !CanWrite(installed) ? Normalize(installed) : null;
+            string target = dir ?? (oldCopy == null ? installed : null) ?? DefaultDir;
             if (quiet)
             {
-                Install(target, desktop, null);
+                bool removed;
+                Install(target, desktop, null, oldCopy, out removed);
                 return 0;
             }
-            using (var form = new SetupForm(target))
+            using (var form = new SetupForm(target, oldCopy))
             {
                 if (screenshot != null)
                 {
@@ -103,9 +118,14 @@ static class Setup
 
     // ---- Install ----
 
-    public static void Install(string dir, bool desktopShortcut, Action<int, string> progress)
+    /// Install into dir. oldCopy: a copy elsewhere to remove afterwards (see the top of
+    /// this file), or null; oldRemoved says whether it's gone.
+    public static void Install(string dir, bool desktopShortcut, Action<int, string> progress, string oldCopy, out bool oldRemoved)
     {
         dir = Normalize(dir);
+        oldRemoved = true;
+        if (!CanWrite(dir))
+            throw new UnauthorizedAccessException(Lang.T("PDF Tool can't be installed in {0}: only administrators can change that folder. Choose a folder of your own, such as {1}.", dir, DefaultDir));
         Report(progress, 2, Lang.T("Closing PDF Tool if it's open\u2026"));
         StopRunning(dir);
         Directory.CreateDirectory(dir);
@@ -163,7 +183,80 @@ static class Setup
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         }
+        if (oldCopy != null && !string.Equals(Normalize(oldCopy), dir, StringComparison.OrdinalIgnoreCase))
+        {
+            Report(progress, 98, Lang.T("Removing the old version…"));
+            oldRemoved = RemoveOldCopy(Normalize(oldCopy));
+        }
         Report(progress, 100, Lang.T("Done"));
+    }
+
+    /// Remove a copy of PDF Tool this account can't change, as an administrator: Windows
+    /// asks for permission. False when it isn't gone (permission refused, or other files in it).
+    static bool RemoveOldCopy(string dir)
+    {
+        if (!File.Exists(Path.Combine(dir, ManifestName))) return true; // nothing of ours there
+        StopRunning(dir);
+        if (CanWrite(dir)) return RemoveCopy(dir);
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "/removeold=\"" + dir + "\"");
+        start.Verb = "runas";
+        start.UseShellExecute = true;
+        start.WindowStyle = ProcessWindowStyle.Hidden;
+        try
+        {
+            using (Process helper = Process.Start(start))
+            {
+                helper.WaitForExit();
+                return helper.ExitCode == 0;
+            }
+        }
+        catch (Win32Exception) { return false; } // permission refused
+    }
+
+    /// Remove a copy of PDF Tool: only a folder with PDF Tool's install manifest and
+    /// program in it, and only the files the manifest lists (then the folder, if empty).
+    static bool RemoveCopy(string dir)
+    {
+        dir = Normalize(dir);
+        if (!File.Exists(Path.Combine(dir, ManifestName)) || !File.Exists(Path.Combine(dir, ExeName))) return false;
+        StopRunning(dir);
+        RemoveInstalledFiles(dir);
+        try
+        {
+            File.Delete(Path.Combine(dir, ManifestName)); // older manifests don't list themselves
+            if (Directory.GetFileSystemEntries(dir).Length == 0) Directory.Delete(dir);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return !Directory.Exists(dir);
+    }
+
+    static bool IsAdministrator()
+    {
+        using (WindowsIdentity me = WindowsIdentity.GetCurrent())
+            return new WindowsPrincipal(me).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    /// Whether this program may create files in dir (or, if it doesn't exist yet,
+    /// in the nearest folder above it that does).
+    static bool CanWrite(string dir)
+    {
+        string probe;
+        try
+        {
+            probe = Normalize(dir);
+        }
+        catch (Exception) { return false; }
+        while (probe != null && !Directory.Exists(probe)) probe = Path.GetDirectoryName(probe);
+        if (probe == null) return false;
+        try
+        {
+            string test = Path.Combine(probe, "pdftool-" + Guid.NewGuid().ToString("N") + ".tmp");
+            using (new FileStream(test, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return false; }
     }
 
     public static void Launch(string dir)
@@ -189,6 +282,26 @@ static class Setup
             if (!quiet) MessageBox.Show(Lang.T("PDF Tool isn't installed in this folder."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return 1;
         }
+        if (!CanWrite(dir) && !IsAdministrator())
+        {
+            // Installed where only administrators can make changes: run again as one.
+            var elevated = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, quiet ? "/quiet" : "");
+            elevated.Verb = "runas";
+            elevated.UseShellExecute = true;
+            try
+            {
+                using (Process again = Process.Start(elevated))
+                {
+                    again.WaitForExit();
+                    return again.ExitCode;
+                }
+            }
+            catch (Win32Exception)
+            {
+                if (!quiet) MessageBox.Show(Lang.T("Removing PDF Tool from {0} needs administrator permission.", dir), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return 1;
+            }
+        }
         if (!quiet)
         {
             string question = Lang.T("Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.");
@@ -202,9 +315,11 @@ static class Setup
         if (InstalledDir() != null && string.Equals(Normalize(InstalledDir()), dir, StringComparison.OrdinalIgnoreCase))
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
         RemoveInstalledFiles(dir);
+        if (!quiet) MessageBox.Show(Lang.T("PDF Tool has been removed."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
         // This program can't delete itself while running, so a short-lived helper
-        // removes it afterwards, then the folder (rmdir only removes it if empty).
+        // removes it once it has exited, then the folder (rmdir only removes it if
+        // empty). Started last: an open message would keep this program running.
         string self = Assembly.GetExecutingAssembly().Location;
         var cleanup = new ProcessStartInfo(
             Path.Combine(Environment.SystemDirectory, "cmd.exe"),
@@ -213,8 +328,6 @@ static class Setup
         cleanup.UseShellExecute = false;
         cleanup.WorkingDirectory = Path.GetTempPath();
         Process.Start(cleanup);
-
-        if (!quiet) MessageBox.Show(Lang.T("PDF Tool has been removed."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
 
@@ -423,11 +536,13 @@ sealed class SetupForm : Form
     bool busy;
     bool finished;
     string installedTo;
+    readonly string oldCopy; // see Setup.Install
 
     public bool Succeeded { get; private set; }
 
-    public SetupForm(string dir)
+    public SetupForm(string dir, string oldCopy)
     {
+        this.oldCopy = oldCopy;
         string previous = Setup.InstalledVersion();
         SuspendLayout();
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -564,19 +679,20 @@ sealed class SetupForm : Form
         var worker = new Thread(() =>
         {
             Exception error = null;
+            bool oldRemoved = true;
             try
             {
                 Setup.Install(dir, makeDesktop, (percent, message) => BeginInvoke((Action)(() =>
                 {
                     progress.Value = percent;
                     status.Text = message;
-                })));
+                })), oldCopy, out oldRemoved);
             }
             catch (Exception ex)
             {
                 error = ex;
             }
-            BeginInvoke((Action)(() => Finish(dir, error)));
+            BeginInvoke((Action)(() => Finish(dir, error, oldRemoved)));
         });
         worker.IsBackground = true;
         worker.SetApartmentState(ApartmentState.STA); // the shell link objects want an STA thread
@@ -591,7 +707,7 @@ sealed class SetupForm : Form
         UseWaitCursor = on;
     }
 
-    void Finish(string dir, Exception error)
+    void Finish(string dir, Exception error, bool oldRemoved)
     {
         SetBusy(false);
         if (error != null)
@@ -609,6 +725,9 @@ sealed class SetupForm : Form
         cancel.Visible = false;
         browse.Enabled = folder.Enabled = desktop.Enabled = false;
         install.Focus();
+        if (!oldRemoved)
+            MessageBox.Show(this, Lang.T("PDF Tool is now installed in {0}. The old version in {1} couldn't be removed completely: it no longer opens from your shortcuts, and an administrator can delete that folder.", dir, oldCopy),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     /// Keep the window off screen and invisible (used by automated checks).
@@ -696,5 +815,9 @@ static class Lang
         { "Setup couldn't finish:\n\n{0}", new[] { "No se pudo completar la instalación:\n\n{0}", "Não foi possível concluir a instalação:\n\n{0}" } },
         { "PDF Tool is installed. You'll find it in the Start menu.", new[] { "PDF Tool está instalado. Lo encontrarás en el menú Inicio.", "O PDF Tool está instalado. Você o encontra no menu Iniciar." } },
         { "Finish", new[] { "Finalizar", "Concluir" } },
+        { "PDF Tool can't be installed in {0}: only administrators can change that folder. Choose a folder of your own, such as {1}.", new[] { "PDF Tool no se puede instalar en {0}: solo los administradores pueden cambiar esa carpeta. Elige una carpeta tuya, como {1}.", "O PDF Tool não pode ser instalado em {0}: só administradores podem alterar essa pasta. Escolha uma pasta sua, como {1}." } },
+        { "Removing the old version…", new[] { "Quitando la versión anterior…", "Removendo a versão anterior…" } },
+        { "Removing PDF Tool from {0} needs administrator permission.", new[] { "Para quitar PDF Tool de {0} se necesita permiso de administrador.", "Para remover o PDF Tool de {0} é preciso permissão de administrador." } },
+        { "PDF Tool is now installed in {0}. The old version in {1} couldn't be removed completely: it no longer opens from your shortcuts, and an administrator can delete that folder.", new[] { "PDF Tool ya está instalado en {0}. No se pudo quitar del todo la versión anterior de {1}: ya no se abre desde tus accesos directos, y un administrador puede borrar esa carpeta.", "O PDF Tool agora está instalado em {0}. Não foi possível remover por completo a versão anterior em {1}: ela não abre mais pelos seus atalhos, e um administrador pode apagar essa pasta." } },
     };
 }
