@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
 SIGNING_SOURCE = ROOT / "packaging" / "signing.cs"
+EU_AUTHORITIES = ROOT / "packaging" / "eu-authorities.txt"
 DEFAULT_PORT = 8737
 PING_PATH = "/__pdftool_ping"
 SIGN_PREFIX = "/__pdftool_sign/"
@@ -140,7 +141,10 @@ def run_signing(action, body):
     if os.name != "nt" or not SIGNING_SOURCE.exists():
         message = "Digital signatures need PDF Tool for Windows."
         return 501, json.dumps({"error": message, "code": "unsupported"})
-    env = dict(os.environ, PDFTOOL_SIGNING_CS=str(SIGNING_SOURCE), PDFTOOL_SIGN_ACTION=action)
+    env = dict(
+        os.environ, PDFTOOL_SIGNING_CS=str(SIGNING_SOURCE), PDFTOOL_SIGN_ACTION=action,
+        PDFTOOL_EU_AUTHORITIES=str(EU_AUTHORITIES),
+    )
     script = base64.b64encode(SIGN_SCRIPT.encode("utf-16-le")).decode("ascii")
     command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", script]
     try:

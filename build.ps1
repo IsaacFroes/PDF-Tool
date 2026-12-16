@@ -176,7 +176,7 @@ Copy-Item (Join-Path $root 'app') (Join-Path $app 'www') -Recurse
 $package = Get-Content (Join-Path $app 'package.json') -Raw
 [IO.File]::WriteAllText((Join-Path $app 'package.json'), $package.Replace('"version": "0.0.0"', "`"version`": `"$Version`""))
 Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage
-Invoke-Csc -Out (Join-Path $stage 'resources\PDF Tool Helper.exe') -Sources "$packaging\helper.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll'
+Invoke-Csc -Out (Join-Path $stage 'resources\PDF Tool Helper.exe') -Sources "$packaging\helper.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll', "/resource:$packaging\eu-authorities.txt,PDFTool.eu-authorities.txt"
 
 Write-Step 'Creating the portable ZIP'
 New-Zip -Source $stage -Destination (Join-Path $distDir "PDF-Tool-$Version-portable.zip") -Prefix 'PDF Tool/'

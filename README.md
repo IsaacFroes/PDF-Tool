@@ -163,8 +163,8 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 - **Revoked certificates:** before signing, PDF Tool asks the certificate's
   issuer online (OCSP or CRL, through Windows) whether it has been revoked. A
   revoked certificate can't sign. If the answer can't be had (no internet, or
-  a certificate from an authority Windows doesn't trust), you're asked whether
-  to sign anyway.
+  a certificate from an authority that neither Windows nor the EU Trusted List
+  knows), you're asked whether to sign anyway.
 - **Signature fields:** a PDF prepared with empty signature fields (a box for
   each person who signs) can be signed in them: choose the field under
   **Sign in** in the Save dialog, and the stamp fills that box. Fields already
@@ -194,10 +194,11 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   matches its certificate, and reads the timestamps. Whether the certificate
   comes from a trusted authority and whether it was revoked is asked of
   Windows and the issuers online (needs the Windows version). Windows doesn't
-  trust every authority on the EU Trusted List, so a valid EU signature or
-  timestamp can show a warning there; Acrobat Reader and VALIDe also check that
-  list. **Save the version it signed** saves the document exactly as it was
-  when that signature was made.
+  know every authority on the EU Trusted List (the DNIe's, for one), so PDF
+  Tool brings that list and trusts its authorities too, without adding anything
+  to Windows. It's the list of the day that version was made; Acrobat Reader
+  and VALIDe check the current one. **Save the version it signed** saves the
+  document exactly as it was when that signature was made.
 - **Several signatures:** open a signed PDF and sign it again, without changing
   its pages: your signature is added after the existing ones (as an incremental
   update) and they all stay valid. The Save dialog says when that's the case. A
@@ -246,6 +247,12 @@ opened with it.
 **Updating Electron:** it gets security fixes every few weeks. Change the version and the
 checksums in `packaging/electron.json` (they're in the release's `SHASUMS256.txt`),
 build, test, and release.
+
+**Updating the EU Trusted List:** countries add and withdraw authorities all the time, so
+before a release run `python packaging/update-eu-authorities.py` (it says at the top what
+it needs). It takes a country's list only if its signature is good, and writes
+`packaging/eu-authorities.txt`, whose first lines say the date and the countries whose list
+couldn't be had.
 
 The version comes from `packaging\VERSION`. Bump it before sharing a new
 release, so installed copies show **Update** instead of **Reinstall**.
@@ -309,6 +316,8 @@ packaging/
                        documents through Word or LibreOffice; built into
                        the helper, and loaded by server.py through PowerShell
                        when run from source
+  eu-authorities.txt   the authorities on the EU Trusted List, built into the helper;
+                       update-eu-authorities.py writes it
   installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
   shell.cs             the right-click menu and the taskbar identity they set up
   build-unix.sh        builds the macOS and Linux versions

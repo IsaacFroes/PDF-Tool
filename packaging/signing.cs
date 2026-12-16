@@ -21,6 +21,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
@@ -613,7 +614,7 @@ namespace PdfToolSigning
             return chain;
         }
 
-        /// The given certificates and those of the Windows certificate stores' authorities.
+        /// The given certificates, those of the Windows certificate stores' authorities, and the EU's.
         static X509Certificate2Collection Pool(X509Certificate2Collection extra)
         {
             var pool = new X509Certificate2Collection();
@@ -633,6 +634,7 @@ namespace PdfToolSigning
                     catch (CryptographicException) { }
                 }
             }
+            pool.AddRange(EuAuthorities.Certificates);
             return pool;
         }
 
@@ -713,52 +715,26 @@ namespace PdfToolSigning
         /// {"revocation":"good"|"revoked"|"unknown","detail":...}.
         static string Revocation(X509Certificate2 cert, X509Certificate2Collection extra)
         {
-            var chain = new X509Chain();
-            try
+            AuthorityChain chain = AuthorityChain.Find(cert, extra, DateTime.Now, 20);
+            if (chain.RevokedAt >= 0)
             {
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
-                chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
-                chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(20);
-                chain.ChainPolicy.ExtraStore.AddRange(extra);
-                chain.Build(cert);
-
-                X509ChainStatusFlags seen = X509ChainStatusFlags.NoError;
-                int count = chain.ChainElements.Count;
-                for (int i = 0; i < count; i++)
-                {
-                    X509ChainElement element = chain.ChainElements[i];
-                    if (i == count - 1 && IsSelfIssued(element.Certificate)) break; // roots aren't revoked; they are trusted or not
-                    foreach (X509ChainStatus status in element.ChainElementStatus)
-                    {
-                        if ((status.Status & X509ChainStatusFlags.Revoked) != 0)
-                        {
-                            return RevocationReply("revoked", i == 0
-                                ? T("This certificate has been revoked, so it can't be used to sign anymore.")
-                                : T("The authority that issued this certificate ({0}) has been revoked, so the certificate can't be used to sign anymore.",
-                                    element.Certificate.GetNameInfo(X509NameType.SimpleName, false)));
-                        }
-                        seen |= status.Status;
-                    }
-                }
-                foreach (X509ChainStatus status in chain.ChainStatus) seen |= status.Status;
-
-                // The likeliest cause first: Windows doesn't ask about certificates from an
-                // authority it doesn't trust, and reports that as "offline".
-                string unknown = null;
-                if (count == 0 || !IsSelfIssued(chain.ChainElements[count - 1].Certificate) || (seen & X509ChainStatusFlags.PartialChain) != 0)
-                    unknown = T("The certificate of the authority that issued it couldn't be found.");
-                else if ((seen & X509ChainStatusFlags.UntrustedRoot) != 0)
-                    unknown = T("It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.");
-                else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
-                    unknown = T("Its issuer's revocation service couldn't be reached. Check your internet connection.");
-                else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
-                    unknown = T("Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.");
-                return unknown == null ? RevocationReply("good", null) : RevocationReply("unknown", unknown);
+                return RevocationReply("revoked", chain.RevokedAt == 0
+                    ? T("This certificate has been revoked, so it can't be used to sign anymore.")
+                    : T("The authority that issued this certificate ({0}) has been revoked, so the certificate can't be used to sign anymore.",
+                        chain.Certificates[chain.RevokedAt].GetNameInfo(X509NameType.SimpleName, false)));
             }
-            finally
-            {
-                chain.Reset();
-            }
+            // The likeliest cause first: Windows doesn't ask about certificates from an
+            // authority it doesn't trust, and reports that as "offline".
+            string unknown = null;
+            if (!chain.Complete)
+                unknown = T("The certificate of the authority that issued it couldn't be found.");
+            else if (!chain.Trusted)
+                unknown = T("It comes from an authority this computer doesn't trust, so its issuer can't be asked whether it has been revoked.");
+            else if (chain.Has(X509ChainStatusFlags.OfflineRevocation))
+                unknown = T("Its issuer's revocation service couldn't be reached. Check your internet connection.");
+            else if (chain.Has(X509ChainStatusFlags.RevocationStatusUnknown))
+                unknown = T("Its issuer doesn't say whether it has been revoked, or the answer couldn't be fetched.");
+            return unknown == null ? RevocationReply("good", null) : RevocationReply("unknown", unknown);
         }
 
         static string RevocationReply(string result, string detail)
@@ -768,8 +744,8 @@ namespace PdfToolSigning
 
         // ---- Signatures found in a PDF ----
 
-        /// Whether the certificates of a signature found in a PDF lead to an authority
-        /// Windows trusts, were valid when it was signed, and haven't been revoked.
+        /// Whether the certificates of a signature found in a PDF lead to an authority Windows
+        /// trusts or the EU has approved, were valid when it was signed, and haven't been revoked.
         /// Fields: certs (base64, comma-separated, the signer's first), time (when it was
         /// signed, ISO 8601), timestamped ("1" when that time comes from a timestamp).
         static string TrustReport(Dictionary<string, string> form)
@@ -789,84 +765,48 @@ namespace PdfToolSigning
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out when);
             bool timestamped = Field(form, "timestamped") == "1";
 
-            var chain = new X509Chain();
-            try
+            AuthorityChain chain = AuthorityChain.Find(leaf, all, hasTime ? when.ToLocalTime() : DateTime.Now, 15);
+            string trust = chain.Broken ? "broken" : !chain.Complete ? "incomplete" : chain.Trusted ? "trusted" : "untrusted";
+
+            string revocation, detail = null, revokedOn = null;
+            if (chain.RevokedAt >= 0)
             {
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
-                chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
-                chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(15);
-                chain.ChainPolicy.ExtraStore.AddRange(all);
-                if (hasTime) chain.ChainPolicy.VerificationTime = when.ToLocalTime();
-                chain.Build(leaf);
-
-                X509ChainStatusFlags seen = X509ChainStatusFlags.NoError;
-                int count = chain.ChainElements.Count;
-                int revokedAt = -1;
-                var names = new List<string>();
-                for (int i = 0; i < count; i++)
-                {
-                    X509ChainElement element = chain.ChainElements[i];
-                    names.Add(Json(element.Certificate.GetNameInfo(X509NameType.SimpleName, false)));
-                    if (i == count - 1 && IsSelfIssued(element.Certificate)) continue;
-                    foreach (X509ChainStatus status in element.ChainElementStatus)
-                    {
-                        if ((status.Status & X509ChainStatusFlags.Revoked) != 0 && revokedAt < 0) revokedAt = i;
-                        seen |= status.Status;
-                    }
-                }
-                foreach (X509ChainStatus status in chain.ChainStatus) seen |= status.Status;
-
-                bool complete = count > 0 && IsSelfIssued(chain.ChainElements[count - 1].Certificate) && (seen & X509ChainStatusFlags.PartialChain) == 0;
-                string trust =
-                    (seen & (X509ChainStatusFlags.NotSignatureValid | X509ChainStatusFlags.Cyclic)) != 0 ? "broken" :
-                    !complete ? "incomplete" :
-                    (seen & X509ChainStatusFlags.UntrustedRoot) != 0 ? "untrusted" : "trusted";
-                bool timeValid = (seen & X509ChainStatusFlags.NotTimeValid) == 0;
-
-                string revocation, detail = null, revokedOn = null;
-                if (revokedAt >= 0)
-                {
-                    // When was it revoked? Only the issuer's OCSP service says.
-                    X509Certificate2 cert = chain.ChainElements[revokedAt].Certificate;
-                    X509Certificate2 issuer = revokedAt + 1 < count ? chain.ChainElements[revokedAt + 1].Certificate : null;
-                    int status;
-                    DateTime date;
-                    if (issuer != null) Ocsp.Fetch(cert, issuer, out status, out date);
-                    else { status = -1; date = DateTime.MinValue; }
-                    if (status != 1 && Validation.RevocationDate(cert, out date)) status = 1;
-                    if (status == 1) revokedOn = date.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-                    revocation = status == 1 && hasTime && timestamped && date.ToUniversalTime() > when ? "revokedLater" : "revoked";
-                    if (revokedAt > 0) detail = T("The authority that issued it ({0}) has been revoked.", cert.GetNameInfo(X509NameType.SimpleName, false));
-                }
-                else if (trust == "untrusted")
-                {
-                    revocation = "unknown";
-                    detail = T("Windows doesn't ask authorities it doesn't trust.");
-                }
-                else if ((seen & X509ChainStatusFlags.OfflineRevocation) != 0)
-                {
-                    revocation = "unknown";
-                    detail = T("The issuer's revocation service couldn't be reached.");
-                }
-                else if ((seen & X509ChainStatusFlags.RevocationStatusUnknown) != 0)
-                {
-                    revocation = "unknown";
-                    detail = T("The issuer no longer says, which is usual once a certificate has expired.");
-                }
-                else
-                {
-                    revocation = complete ? "good" : "unknown";
-                }
-                return "{\"trust\":" + Json(trust) + ",\"timeValid\":" + (timeValid ? "true" : "false")
-                    + ",\"revocation\":" + Json(revocation)
-                    + (revokedOn != null ? ",\"revokedOn\":" + Json(revokedOn) : "")
-                    + (detail != null ? ",\"detail\":" + Json(detail) : "")
-                    + ",\"chain\":[" + string.Join(",", names) + "]}";
+                // When was it revoked? Only the issuer's OCSP service says.
+                X509Certificate2 cert = chain.Certificates[chain.RevokedAt];
+                X509Certificate2 issuer = chain.RevokedAt + 1 < chain.Certificates.Count ? chain.Certificates[chain.RevokedAt + 1] : null;
+                int status;
+                DateTime date;
+                if (issuer != null) Ocsp.Fetch(cert, issuer, out status, out date);
+                else { status = -1; date = DateTime.MinValue; }
+                if (status != 1 && Validation.RevocationDate(cert, out date)) status = 1;
+                if (status == 1) revokedOn = date.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+                revocation = status == 1 && hasTime && timestamped && date.ToUniversalTime() > when ? "revokedLater" : "revoked";
+                if (chain.RevokedAt > 0) detail = T("The authority that issued it ({0}) has been revoked.", cert.GetNameInfo(X509NameType.SimpleName, false));
             }
-            finally
+            else if (trust == "trusted" && !chain.Has(X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown))
             {
-                chain.Reset();
+                revocation = "good";
             }
+            else
+            {
+                revocation = "unknown";
+                // Windows also says "offline" about authorities it has no reason to ask.
+                detail =
+                    trust == "incomplete" ? T("The certificate of the authority that issued it couldn't be found.") :
+                    trust == "untrusted" ? T("Windows doesn't ask authorities it doesn't trust.") :
+                    trust == "broken" ? null :
+                    chain.Has(X509ChainStatusFlags.OfflineRevocation) ? T("The issuer's revocation service couldn't be reached.") :
+                    T("The issuer no longer says, which is usual once a certificate has expired.");
+            }
+            var names = new List<string>();
+            foreach (X509Certificate2 cert in chain.Certificates) names.Add(Json(cert.GetNameInfo(X509NameType.SimpleName, false)));
+            return "{\"trust\":" + Json(trust)
+                + (chain.Trusted ? ",\"trustedBy\":" + Json(chain.ByEu ? "eu" : "windows") : "")
+                + ",\"timeValid\":" + (chain.Has(X509ChainStatusFlags.NotTimeValid) ? "false" : "true")
+                + ",\"revocation\":" + Json(revocation)
+                + (revokedOn != null ? ",\"revokedOn\":" + Json(revokedOn) : "")
+                + (detail != null ? ",\"detail\":" + Json(detail) : "")
+                + ",\"chain\":[" + string.Join(",", names) + "]}";
         }
 
         // ---- Certificate files (.pfx / .p12) ----
@@ -1271,6 +1211,262 @@ namespace PdfToolSigning
 
         [DllImport("advapi32.dll", SetLastError = true)]
         static extern bool CryptReleaseContext(IntPtr provider, int flags);
+    }
+
+    /// A certificate and the authorities above it, as Windows finds and checks them (online:
+    /// OCSP or CRL). Windows' own trusted authorities come first; when those don't lead
+    /// anywhere, the ones on the EU Trusted Lists.
+    sealed class AuthorityChain
+    {
+        const X509ChainStatusFlags ExplicitDistrust = (X509ChainStatusFlags)0x04000000; // not in .NET 4.5
+
+        public readonly List<X509Certificate2> Certificates = new List<X509Certificate2>(); // the given one first
+        public readonly bool ByEu;       // checked with the EU's authorities instead of Windows' own
+        public readonly bool Complete;   // it reaches a root, or an authority on the EU's lists
+        public readonly int RevokedAt = -1;
+        readonly X509ChainStatusFlags seen;
+
+        public bool Has(X509ChainStatusFlags flags)
+        {
+            return (seen & flags) != 0;
+        }
+
+        public bool Broken
+        {
+            get { return Has(X509ChainStatusFlags.NotSignatureValid | X509ChainStatusFlags.Cyclic); }
+        }
+
+        public bool Trusted
+        {
+            get { return Complete && !Broken && !Has(X509ChainStatusFlags.UntrustedRoot | ExplicitDistrust); }
+        }
+
+        public static AuthorityChain Find(X509Certificate2 cert, X509Certificate2Collection extra, DateTime time, int seconds)
+        {
+            AuthorityChain windows;
+            var chain = new X509Chain();
+            try
+            {
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.Online;
+                chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
+                chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(seconds);
+                chain.ChainPolicy.ExtraStore.AddRange(extra);
+                chain.ChainPolicy.VerificationTime = time;
+                chain.Build(cert);
+                windows = new AuthorityChain(chain, false);
+            }
+            finally
+            {
+                chain.Reset();
+            }
+            // What somebody told Windows to distrust stays distrusted.
+            if (windows.Trusted || windows.RevokedAt >= 0 || windows.Has(ExplicitDistrust)) return windows;
+            X509Chain other = EuAuthorities.Chain(cert, extra, time, seconds);
+            if (other == null) return windows;
+            try
+            {
+                var eu = new AuthorityChain(other, true);
+                return eu.Trusted ? eu : windows;
+            }
+            finally
+            {
+                other.Reset();
+            }
+        }
+
+        AuthorityChain(X509Chain chain, bool byEu)
+        {
+            ByEu = byEu;
+            int count = chain.ChainElements.Count;
+            for (int i = 0; i < count; i++)
+            {
+                X509ChainElement element = chain.ChainElements[i];
+                Certificates.Add(element.Certificate);
+                // The authority at the top isn't revoked: it's trusted or it isn't.
+                if (i == count - 1 && (byEu ? i > 0 : SigningService.IsSelfIssued(element.Certificate))) continue;
+                foreach (X509ChainStatus status in element.ChainElementStatus)
+                {
+                    if ((status.Status & X509ChainStatusFlags.Revoked) != 0 && RevokedAt < 0) RevokedAt = i;
+                    seen |= status.Status;
+                }
+            }
+            foreach (X509ChainStatus status in chain.ChainStatus) seen |= status.Status;
+            if (count == 0 || Has(X509ChainStatusFlags.PartialChain)) return;
+            X509Certificate2 top = Certificates[count - 1];
+            Complete = byEu ? EuAuthorities.Approves(top, Certificates[0]) : SigningService.IsSelfIssued(top);
+        }
+    }
+
+    /// The authorities the countries of the European Union have approved for signatures and
+    /// timestamps (eIDAS): eu-authorities.txt, which update-eu-authorities.py writes. Windows
+    /// doesn't know them all. They count in PDF Tool only: nothing is added to Windows.
+    static class EuAuthorities
+    {
+        const string TimestampUse = "1.3.6.1.5.5.7.3.8";
+        static readonly object LoadLock = new object();
+        static bool loaded;
+        static readonly X509Certificate2Collection certificates = new X509Certificate2Collection();
+        static readonly Dictionary<string, bool> timestampOnly = new Dictionary<string, bool>(); // by thumbprint
+        static IntPtr engine;
+
+        public static X509Certificate2Collection Certificates
+        {
+            get { Load(); return certificates; }
+        }
+
+        /// Whether an authority is on the lists, for what this certificate does: one approved
+        /// for timestamps doesn't vouch for people's signatures.
+        public static bool Approves(X509Certificate2 authority, X509Certificate2 cert)
+        {
+            Load();
+            bool onlyTimestamps;
+            return timestampOnly.TryGetValue(authority.Thumbprint, out onlyTimestamps) && (!onlyTimestamps || MakesTimestamps(cert));
+        }
+
+        static bool MakesTimestamps(X509Certificate2 cert)
+        {
+            foreach (X509Extension extension in cert.Extensions)
+            {
+                var uses = extension as X509EnhancedKeyUsageExtension;
+                if (uses == null) continue;
+                foreach (Oid use in uses.EnhancedKeyUsages) if (use.Value == TimestampUse) return true;
+            }
+            return false;
+        }
+
+        /// The certificate's chain with these authorities as the only trusted ones, or null.
+        public static X509Chain Chain(X509Certificate2 cert, X509Certificate2Collection extra, DateTime time, int seconds)
+        {
+            Load();
+            if (engine == IntPtr.Zero) return null;
+            IntPtr store = MemoryStore(extra);
+            try
+            {
+                var options = new ChainOptions();
+                options.Size = Marshal.SizeOf(typeof(ChainOptions));
+                options.UrlTimeout = seconds * 1000;
+                long when = time.ToFileTimeUtc();
+                IntPtr context;
+                if (!CertGetCertificateChain(engine, cert.Handle, ref when, store, ref options, CheckRevocationExceptRoot, IntPtr.Zero, out context)) return null;
+                try { return new X509Chain(context); }
+                finally { CertFreeCertificateChain(context); }
+            }
+            finally
+            {
+                CertCloseStore(store, 0);
+            }
+        }
+
+        static void Load()
+        {
+            lock (LoadLock)
+            {
+                if (loaded) return;
+                loaded = true;
+                using (Stream file = Open())
+                {
+                    if (file == null) return;
+                    using (var reader = new StreamReader(file, Encoding.ASCII))
+                    {
+                        string line;
+                        while ((line = reader.ReadLine()) != null) // COUNTRY KIND CERTIFICATE
+                        {
+                            string[] parts = line.Split(' ');
+                            if (line.StartsWith("#", StringComparison.Ordinal) || parts.Length != 3) continue;
+                            var cert = new X509Certificate2(Convert.FromBase64String(parts[2]));
+                            certificates.Add(cert);
+                            timestampOnly[cert.Thumbprint] = parts[1] == "TSA/QTST";
+                        }
+                    }
+                }
+                var settings = new EngineSettings();
+                settings.Size = Marshal.SizeOf(typeof(EngineSettings));
+                settings.ExclusiveRoot = MemoryStore(certificates); // kept, like the engine, until the program ends
+                settings.ExclusiveFlags = ExclusiveAllowsIntermediates;
+                if (!CertCreateCertificateChainEngine(ref settings, out engine)) engine = IntPtr.Zero;
+            }
+        }
+
+        /// The list inside the program or, when it runs from its source, the file.
+        static Stream Open()
+        {
+            string path = Environment.GetEnvironmentVariable("PDFTOOL_EU_AUTHORITIES");
+            return Assembly.GetExecutingAssembly().GetManifestResourceStream("PDFTool.eu-authorities.txt")
+                ?? (string.IsNullOrEmpty(path) || !File.Exists(path) ? null : (Stream)File.OpenRead(path));
+        }
+
+        static IntPtr MemoryStore(X509Certificate2Collection certs)
+        {
+            IntPtr store = CertOpenStore((IntPtr)StoreInMemory, 0, IntPtr.Zero, 0, IntPtr.Zero);
+            if (store == IntPtr.Zero) throw new CryptographicException(Marshal.GetLastWin32Error());
+            foreach (X509Certificate2 cert in certs)
+            {
+                byte[] raw = cert.RawData;
+                CertAddEncodedCertificateToStore(store, X509Encoding, raw, raw.Length, AddAlways, IntPtr.Zero);
+            }
+            return store;
+        }
+
+        const int StoreInMemory = 2;
+        const int X509Encoding = 1;
+        const int AddAlways = 4;
+        const int ExclusiveAllowsIntermediates = 1;
+        const int CheckRevocationExceptRoot = 0x40000000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct EngineSettings // CERT_CHAIN_ENGINE_CONFIG
+        {
+            public int Size;
+            public IntPtr RestrictedRoot, RestrictedTrust, RestrictedOther;
+            public int AdditionalStores;
+            public IntPtr AdditionalStoreList;
+            public int Flags, UrlTimeout, MaximumCached, CycleModulus;
+            public IntPtr ExclusiveRoot, ExclusiveTrustedPeople;
+            public int ExclusiveFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct UseList
+        {
+            public int Count;
+            public IntPtr Items;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct UseMatch
+        {
+            public int Type;
+            public UseList Uses;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ChainOptions // CERT_CHAIN_PARA
+        {
+            public int Size;
+            public UseMatch RequestedUsage, RequestedIssuancePolicy;
+            public int UrlTimeout;
+            public int CheckFreshness, Freshness;
+            public IntPtr CacheResync, StrongSign;
+            public int StrongSignFlags;
+        }
+
+        [DllImport("crypt32.dll", SetLastError = true)]
+        static extern bool CertCreateCertificateChainEngine(ref EngineSettings settings, out IntPtr engine);
+
+        [DllImport("crypt32.dll", SetLastError = true)]
+        static extern bool CertGetCertificateChain(IntPtr engine, IntPtr cert, ref long time, IntPtr store, ref ChainOptions options, int flags, IntPtr reserved, out IntPtr chain);
+
+        [DllImport("crypt32.dll")]
+        static extern void CertFreeCertificateChain(IntPtr chain);
+
+        [DllImport("crypt32.dll", SetLastError = true)]
+        static extern IntPtr CertOpenStore(IntPtr provider, int encoding, IntPtr handle, int flags, IntPtr parameter);
+
+        [DllImport("crypt32.dll")]
+        static extern bool CertCloseStore(IntPtr store, int flags);
+
+        [DllImport("crypt32.dll", SetLastError = true)]
+        static extern bool CertAddEncodedCertificateToStore(IntPtr store, int encoding, byte[] data, int length, int disposition, IntPtr added);
     }
 
     /// The CMS (PKCS #7) structures of a PAdES signature.

@@ -71,7 +71,7 @@ export async function openSignatures(source) {
     }
     if (token !== session) return;
     render(cards[n], items[n], trust, n, source.name, bytes);
-    if (trust.signer?.trust === 'untrusted' || trust.tsa?.trust === 'untrusted') els.foot.hidden = false;
+    if ([trust.signer, trust.tsa].some((x) => x?.trust === 'untrusted' || x?.trust === 'incomplete')) els.foot.hidden = false;
   }
 }
 
@@ -102,6 +102,7 @@ function render(li, item, trust, n, fileName, bytes) {
   if (!isStamp && item.timestamp?.ok && trust?.tsa) {
     const params = { tsa: item.timestamp.tsa };
     fact(t('Timestamp'), escapeHtml(
+      trust.tsa.trustedBy === 'eu' ? t('By {tsa}, an authority on the EU Trusted List.', params) :
       trust.tsa.trust === 'trusted' ? t('By {tsa}, an authority Windows trusts.', params) :
       trust.tsa.trust === 'untrusted' ? t('By {tsa}, an authority this computer doesn’t trust.', params) :
       t('By {tsa}.', params),
@@ -169,7 +170,8 @@ function certificateText(item, signer) {
   const text = item.cert.notAfter
     ? t('Issued by {issuer}, valid until {date}.', { issuer, date: formatDay(item.cert.notAfter) })
     : t('Issued by {issuer}.', { issuer });
-  return signer?.trust === 'trusted' ? `${text} ${t('Windows trusts this authority.')}` : text;
+  if (signer?.trust !== 'trusted') return text;
+  return `${text} ${signer.trustedBy === 'eu' ? t('This authority is on the EU Trusted List.') : t('Windows trusts this authority.')}`;
 }
 
 function revocationText(signer, unavailable) {
