@@ -604,6 +604,33 @@ export default {
   "PDF Tool can’t make it {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or save fewer pages.": "O PDF Tool não consegue deixá-lo com {max} ou menos: o menor que consegue é {size}. Permita um tamanho maior, ou salve menos páginas.",
   "PDF Tool can’t make “{name}” {max} or smaller: the smallest it can make it is {size}. Allow a larger size, or put fewer pages in each file.": "O PDF Tool não consegue deixar “{name}” com {max} ou menos: o menor que consegue é {size}. Permita um tamanho maior, ou coloque menos páginas em cada arquivo.",
   "This window can't use your certificates. Close it and open PDF Tool again from its shortcut.": "Esta janela não pode usar seus certificados. Feche-a e abra o PDF Tool de novo pelo atalho.",
+  "Appearance": "Aparência",
+  "Automatic": "Automática",
+  "Light": "Clara",
+  "Dark": "Escura",
+  "Free and open source · No account · Files stay on this computer": "Grátis e de código aberto · Sem conta · Os arquivos ficam neste computador",
+  "Free · Open source · No account": "Grátis · Código aberto · Sem conta",
+  "On": "Ativado",
+  "Select this group of pages": "Selecionar este grupo de páginas",
+  "PDF": "PDF",
+  "DOCX": "DOCX",
+  "{n} field to fill in": [
+    "{n} campo para preencher",
+    "{n} campos para preencher"
+  ],
+  "The pages changed meanwhile. Try again.": "As páginas mudaram nesse meio-tempo. Tente de novo.",
+  "Couldn’t fill in the field": "Não foi possível preencher o campo",
+  "Sign here": "Assinar aqui",
+  "Sign in the field “{name}”": "Assinar no campo “{name}”",
+  "Form field": "Campo do formulário",
+  "“{name}” is a form with {n} field to fill in.": [
+    "“{name}” é um formulário com {n} campo para preencher.",
+    "“{name}” é um formulário com {n} campos para preencher."
+  ],
+  "Fill in": "Preencher",
+  "Preview and fill in": "Visualizar e preencher",
+  "Larger or whole page (Z)": "Página ampliada ou inteira (Z)",
+  "Larger page": "Página ampliada",
   "kbd:Click": "Clique",
   "kbd:Double-click": "Clique duplo"
 };

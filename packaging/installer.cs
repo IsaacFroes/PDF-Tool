@@ -540,6 +540,16 @@ sealed class SetupForm : Form
 
     public bool Succeeded { get; private set; }
 
+    // PDF Tool's colours (app/css/styles.css)
+    static readonly Color Ink = Color.FromArgb(0x1d, 0x1f, 0x24);
+    static readonly Color InkDeep = Color.FromArgb(0x14, 0x16, 0x19); // the bar in the app's dark mode
+    static readonly Color Paper = Color.FromArgb(0xf4, 0xf3, 0xef);
+    static readonly Color InkText2 = Color.FromArgb(0xb9, 0xbc, 0xc3);
+    static readonly Color InkLine = Color.FromArgb(0x50, 0x54, 0x5e);
+    static readonly Color Amber = Color.FromArgb(0xe0, 0xa1, 0x00);
+    static readonly Color AmberHover = Color.FromArgb(0xee, 0xb2, 0x1a);
+    static readonly Color AmberEdge = Color.FromArgb(0xc4, 0x8d, 0x00);
+
     public SetupForm(string dir, string oldCopy)
     {
         this.oldCopy = oldCopy;
@@ -556,19 +566,28 @@ sealed class SetupForm : Form
         BackColor = SystemColors.Window;
         ClientSize = new Size(540, 372);
 
+        // The app's ink bar across the top, and its amber main button (system colours in high contrast).
+        bool brand = !SystemInformation.HighContrast;
+        // When Windows paints classic windows dark, the bar takes the app's dark-mode ink
+        // so it still reads as a band above the body.
+        Color bar = SystemColors.Window.GetBrightness() < 0.5f ? InkDeep : Ink;
+        var header = new Panel { Bounds = new Rectangle(0, 0, 540, 92), BackColor = brand ? bar : SystemColors.Window };
         logo.SetBounds(26, 20, 52, 52);
         logo.SizeMode = PictureBoxSizeMode.Zoom;
-        var title = new Label { Text = Setup.AppName, Font = new Font("Segoe UI Semibold", 15F), AutoSize = true, Location = new Point(92, 18) };
+        logo.BackColor = header.BackColor;
+        var title = new Label { Text = Setup.AppName, Font = new Font("Segoe UI Semibold", 15F), AutoSize = true, Location = new Point(92, 18), ForeColor = brand ? Paper : SystemColors.WindowText };
         var subtitle = new Label
         {
             Text = previous == null ? Lang.T("Version {0}", BuildInfo.Version)
                 : previous == BuildInfo.Version ? Lang.T("Version {0} is already installed and will be reinstalled", previous)
                 : Lang.T("Update from version {0} to {1}", previous, BuildInfo.Version),
-            ForeColor = SystemColors.GrayText,
+            ForeColor = brand ? InkText2 : SystemColors.GrayText,
             AutoSize = true,
             Location = new Point(94, 50),
         };
-        var rule = new Label { BackColor = SystemColors.ControlLight, Bounds = new Rectangle(0, 92, 540, 1) };
+        header.Controls.AddRange(new Control[] { logo, title, subtitle });
+        // Keeps the header apart from a dark window body too (Windows' dark mode for classic apps).
+        var rule = new Label { BackColor = brand ? InkLine : SystemColors.ControlLight, Bounds = new Rectangle(0, 92, 540, 1) };
 
         var intro = new Label
         {
@@ -598,12 +617,22 @@ sealed class SetupForm : Form
         install.Text = Lang.T(previous == null ? "Install" : previous == BuildInfo.Version ? "Reinstall" : "Update");
         install.Bounds = new Rectangle(330, 10, 94, 28);
         install.Click += OnInstall;
+        if (brand)
+        {
+            install.FlatStyle = FlatStyle.Flat;
+            install.BackColor = Amber;
+            install.ForeColor = Ink;
+            install.FlatAppearance.BorderColor = AmberEdge;
+            install.FlatAppearance.MouseOverBackColor = AmberHover;
+            install.FlatAppearance.MouseDownBackColor = AmberEdge;
+            install.Font = new Font("Segoe UI Semibold", 9F);
+        }
         cancel.Text = Lang.T("Cancel");
         cancel.Bounds = new Rectangle(432, 10, 94, 28);
         cancel.Click += (s, e) => Close();
         footer.Controls.AddRange(new Control[] { install, cancel });
 
-        Controls.AddRange(new Control[] { logo, title, subtitle, rule, intro, folderLabel, folder, browse, desktop, launch, progress, status, footer });
+        Controls.AddRange(new Control[] { header, rule, intro, folderLabel, folder, browse, desktop, launch, progress, status, footer });
         AcceptButton = install;
         CancelButton = cancel;
         ResumeLayout(false);
@@ -628,6 +657,8 @@ sealed class SetupForm : Form
         base.OnLoad(e);
         // Draw the logo at the real pixel size after DPI scaling, so it stays sharp.
         logo.Image = Setup.Logo(logo.Width);
+        // Start on the main button, not inside the folder box with its text highlighted.
+        ActiveControl = install;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

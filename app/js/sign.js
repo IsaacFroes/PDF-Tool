@@ -252,9 +252,9 @@ export function emptySignatureFields(doc) {
   return found;
 }
 
-/** A rectangle in a page's own coordinates, as { x, y, w, h } on the page as displayed, from its top-left corner. */
-function viewRect(page, rect) {
-  const rot = normAngle(page.getRotation().angle);
+/** A rectangle in a page's own coordinates, as { x, y, w, h } on the page as displayed (turned further by turn degrees), from its top-left corner. */
+export function viewRect(page, rect, turn = 0) {
+  const rot = normAngle(page.getRotation().angle + turn);
   const box = page.getCropBox();
   const VH = rot % 180 === 0 ? box.height : box.width;
   // The inverse of drawStamp's toPage.
@@ -275,22 +275,8 @@ function viewSize(page) {
   return normAngle(page.getRotation().angle) % 180 === 0 ? [box.width, box.height] : [box.height, box.width];
 }
 
-/**
- * Pages copied from a signed PDF into a new document keep its signature fields,
- * whose signatures no longer match anything. Drop them before signing the new document.
- */
-export function removeSignatureFields(doc) {
-  for (const page of doc.getPages()) {
-    const annots = page.node.Annots();
-    if (!annots) continue;
-    for (let i = annots.size() - 1; i >= 0; i--) {
-      const annot = annots.lookup(i);
-      if (annot instanceof PDFDict && isSignatureField(annot)) annots.remove(i);
-    }
-  }
-}
-
-function isSignatureField(dict) {
+/** Whether a field, or one of its widgets, is for a signature. */
+export function isSignatureField(dict) {
   // The field type can be inherited from a parent field.
   for (let d = dict, depth = 0; d instanceof PDFDict && depth < 16; d = d.lookup(PDFName.of('Parent')), depth++) {
     const type = d.lookup(PDFName.of('FT'));
@@ -388,8 +374,19 @@ export async function signPdf(bytes, signer, options) {
  * unlockWith: for a password-protected PDF, its password or its Crypt.
  */
 export async function addSignatureFields(bytes, fields, unlockWith = '') {
+  return updatePdf(bytes, unlockWith, (doc, changed) => {
+    for (const field of fields) addEmptyField(doc, changed, field);
+  });
+}
+
+/**
+ * Change a PDF with an update after its bytes, which keeps its signatures:
+ * edit(doc, changed) changes the pdf-lib document, and adds to changed the refs
+ * of the objects it had that are different now.
+ */
+export async function updatePdf(bytes, unlockWith, edit) {
   const update = await openUpdate(bytes, unlockWith);
-  for (const field of fields) addEmptyField(update.doc, update.changed, field);
+  edit(update.doc, update.changed);
   return finishUpdate(bytes, update);
 }
 

@@ -3,6 +3,9 @@
 import { t } from './i18n.js';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
+/** To draw pages with the values set for their form fields (see forms.js), and not only those in the PDF. */
+export const WITH_VALUES = pdfjsLib.AnnotationMode.ENABLE_STORAGE;
+
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
 
 const OPTIONS = {

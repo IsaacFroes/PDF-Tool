@@ -3,6 +3,7 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from '../vendor/pdf-lib.esm.min.js';
 import { state } from './store.js';
 import { imageLayout } from './geometry.js';
+import { copyPdfPages, finishForm } from './forms.js';
 import { renderPage } from './render.js';
 import { t } from './i18n.js';
 import { canvasToBlob, describePages, normAngle, parseRanges } from './util.js';
@@ -14,6 +15,7 @@ const RASTER_SCALE = 2.5;
  * Create a PDF from pages (in order) and return its bytes. Options:
  *   pageNumbers: { format, position, start, size } to stamp numbers on every page
  *   title, author: document properties
+ *   stamps: false to leave out the stamps of signatures the pages had, which can't be kept
  */
 export async function buildPdf(pages, options = {}) {
   const doc = await assemblePdf(pages, options);
@@ -21,23 +23,10 @@ export async function buildPdf(pages, options = {}) {
 }
 
 /** Like buildPdf, but returns the pdf-lib document, e.g. to sign it before saving. */
-export async function assemblePdf(pages, { pageNumbers, title, author, onProgress } = {}) {
+export async function assemblePdf(pages, { pageNumbers, title, author, stamps, onProgress } = {}) {
   const out = await PDFDocument.create();
 
-  // Copy each source's pages with a single call, so fonts and images that
-  // several pages share are only copied into the output once.
-  const copied = new Array(pages.length);
-  const bySource = new Map();
-  pages.forEach((p, pos) => {
-    const source = state.sources.get(p.sourceId);
-    if (p.type !== 'pdf' || source.raster) return;
-    if (!bySource.has(source)) bySource.set(source, []);
-    bySource.get(source).push(pos);
-  });
-  for (const [source, positions] of bySource) {
-    const result = await out.copyPages(source.lib, positions.map((pos) => pages[pos].index));
-    positions.forEach((pos, k) => (copied[pos] = result[k]));
-  }
+  const copied = await copyPdfPages(out, pages, { stamps });
 
   const embeddedImages = new Map();
   for (let i = 0; i < pages.length; i++) {
@@ -68,6 +57,8 @@ export async function assemblePdf(pages, { pageNumbers, title, author, onProgres
       out.addPage([p.w, p.h]).setRotation(degrees(p.rotation));
     }
   }
+
+  finishForm(out);
 
   if (pageNumbers) await stampPageNumbers(out, pageNumbers);
   if (title) out.setTitle(title);

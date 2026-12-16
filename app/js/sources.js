@@ -4,6 +4,7 @@ import { PDFDocument } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
 import { readProtection, unlock, loadUnlocked } from './crypt.js';
 import { DOCUMENT_EXT, documentToPdf } from './documents.js';
+import { formInfo } from './forms.js';
 import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { openSignatures } from './signatures.js';
@@ -104,6 +105,7 @@ async function loadPdf(file) {
   // protection: { crypt, password } of a protected PDF (see unlockPdf).
   const source = addSource({
     kind: 'pdf', name: file.name, file, pdf, lib, raster: !lib, pageCount: pdf.numPages, signatures,
+    form: lib ? formInfo(lib) : null,
     protection: protection && { crypt: protection.crypt, password: protection.password },
   });
   if (protection?.password) {
@@ -204,7 +206,7 @@ async function loadImage(file, layout) {
   else if (mime === 'png') embed = { bytes, format: 'png' };
   else embed = await reencode(img, /\.svg$/i.test(file.name) || file.type === 'image/svg+xml');
 
-  const source = addSource({ kind: 'image', name: file.name, img, width, height, embed });
+  const source = addSource({ kind: 'image', name: file.name, size: file.size, img, width, height, embed });
   return makeImagePage(source, layout);
 }
 

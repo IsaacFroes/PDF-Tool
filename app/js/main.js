@@ -1,6 +1,6 @@
-import { t, tn, keys, lang, LANGUAGES, languageSetting, setLanguageSetting, systemLanguage } from './i18n.js';
+import { t, tn, keys, lang, LANGUAGES, languageSetting, setLanguageSetting, systemLanguage, formatBytes } from './i18n.js';
 import { $, $$, prefs, clamp, escapeHtml } from './util.js';
-import { state, subscribe, notify, undo, redo, canUndo, canRedo, indexOfPage, setSelection } from './store.js';
+import { state, subscribe, notify, undo, redo, canUndo, canRedo, indexOfPage, pageById, setSelection } from './store.js';
 import * as actions from './actions.js';
 import { initGrid, renderGrid, navigate, scrollToPage, dropTargetAt, showDropMarker, clearDropMarker } from './grid.js';
 import { loadFiles } from './sources.js';
@@ -63,6 +63,27 @@ async function addFiles(fileList, index) {
     inside ? tn(n, 'Added {n} page at page {at}', 'Added {n} pages at page {at}', params) :
     tn(n, 'Added {n} page', 'Added {n} pages');
   toast(message, { type: 'success' });
+  announceForms(pages);
+}
+
+/** Say that a file just added is a form, as its fields look like any other part of the page. */
+function announceForms(pages) {
+  for (const id of new Set(pages.map((p) => p.sourceId))) {
+    const source = state.sources.get(id);
+    const n = source?.signatures?.locked ? 0 : source?.form?.fillable;
+    if (!n) continue;
+    const first = pages.find((p) => p.sourceId === id && source.form.pages.includes(p.index));
+    toast(tn(n, '“{name}” is a form with {n} field to fill in.', '“{name}” is a form with {n} fields to fill in.', { name: source.name }), {
+      timeout: 12000,
+      action: { label: t('Fill in'), run: () => pageById(first.id) && openPreview(first.id) },
+    });
+  }
+}
+
+/** Opening a page with form fields is how it's filled in. */
+function previewLabel(page) {
+  const source = state.sources.get(page?.sourceId);
+  return source?.form?.pages.includes(page.index) && !source.signatures?.locked ? t('Preview and fill in') : t('Preview');
 }
 
 // ---- Commands on the selection ----
@@ -227,6 +248,26 @@ languageSelect.addEventListener('change', async () => {
   location.reload();
 });
 
+// ---- Appearance: light, dark, or the system's (theme.js applies it at startup) ----
+
+const THEME_KEY = 'pdftool.theme';
+const themeSelect = $('#theme-select');
+themeSelect.value = document.documentElement.dataset.theme ?? 'auto';
+themeSelect.addEventListener('change', () => {
+  const value = themeSelect.value;
+  if (value === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = value;
+  try {
+    if (value === 'auto') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, value);
+  } catch {
+    /* storage unavailable: the choice lasts until PDF Tool closes */
+  }
+});
+
+// A closed group of options in a dialog says when its option is on (styles.css).
+document.documentElement.style.setProperty('--state-on', JSON.stringify(t('On')));
+
 // ---- Keeping the chrome in sync ----
 
 let fileListKey = '';
@@ -246,16 +287,21 @@ function renderFileList() {
     const li = document.createElement('li');
     li.className = 'file-item';
     li.style.setProperty('--c', src.color);
+    li.style.setProperty('--ci', src.ink);
     li.title = `${src.name}\n${t('Click to select its pages')}`;
     const signed = (src.signatures?.count ?? 0) + (src.signatures?.timestamps ?? 0);
-    li.innerHTML = `<span class="swatch"></span><div style="min-width:0"><div class="name"></div><div class="sub"></div>${
+    li.innerHTML = `<div class="info"><div class="name"></div><div class="sub"></div>${
       signed ? `<button type="button" class="sig-badge" title="${escapeHtml(t('Check its signatures'))}"><svg class="icon"><use href="#i-shield"/></svg><span></span></button>` : ''}</div>
-      <button type="button" class="icon-btn" aria-label="${escapeHtml(t('Remove this file’s pages'))}" title="${escapeHtml(t('Remove this file’s pages'))}"><svg class="icon"><use href="#i-x"/></svg></button>`;
+      <button type="button" class="icon-btn" aria-label="${escapeHtml(t('Remove this file’s pages'))}" title="${escapeHtml(t('Remove this file’s pages'))}"><svg class="icon"><use href="#i-x"/></svg></button>
+      <span class="count" aria-hidden="true"></span>`;
+    li.querySelector('.count').textContent = n;
     li.querySelector('.name').textContent = src.name;
     li.querySelector('.sub').textContent =
       src.kind === 'image' ? (n > 1 ? t('Image · used {n} times', { n }) : t('Image')) :
       [n === src.pageCount ? tn(n, '{n} page', '{n} pages') : t('{n} of {total} pages', { n, total: src.pageCount }), src.protection && src.protection.password !== '' && t('with a password'), src.raster && t('as images')]
         .filter(Boolean).join(' · ');
+    const size = src.size ?? src.file?.size;
+    if (size) li.querySelector('.sub').textContent += ` · ${formatBytes(size)}`;
     const badge = li.querySelector('.sig-badge span');
     if (badge) {
       const n = src.signatures.count;
@@ -334,7 +380,7 @@ function openContextMenu(x, y, id) {
   const many = count > 1;
   showMenu(x, y, [
     { heading: many ? t('{n} pages selected', { n: count }) : t('Page {n}', { n: i + 1 }) },
-    { label: t('Preview'), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
+    { label: previewLabel(state.pages[i]), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
     '-',
     { label: t('Rotate right'), icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },
     { label: t('Rotate left'), icon: 'rotate-ccw', shortcut: keys('Shift+R'), action: () => actions.rotate(-90) },

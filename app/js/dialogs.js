@@ -1,13 +1,15 @@
 // The Save, Split, Save-as-images and Preview dialogs.
 
-import { state, selectedPages, indexOfPage } from './store.js';
+import { state, selectedPages, indexOfPage, commit } from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
 import {
-  listCertificates, openCertificateFile, checkCertificate, signPdf, isCardSigner, removeSignatureFields, emptySignatureFields,
+  listCertificates, openCertificateFile, checkCertificate, signPdf, isCardSigner, emptySignatureFields,
   addSignatureFields, signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
   stampLanguage,
 } from './sign.js';
+import { allValues, copiedField, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
+import { formLayer, updateLayer } from './form-layer.js';
 import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
@@ -57,8 +59,11 @@ const saveDlg = $('#dlg-save');
 const saveForm = saveDlg.querySelector('form');
 const SAVE_DEFAULTS = { pnOn: false, pnFormat: 'n', pnPos: 'bottom-center', pnStart: 1, pnSize: 10 };
 
-/** Open the Save dialog; with sign, ready to sign the PDF with a certificate. */
-export function openSaveDialog({ sign = false } = {}) {
+/**
+ * Open the Save dialog; with sign, ready to sign the PDF with a certificate, and
+ * with place, { page, widget }, in that empty signature field (see signableFields).
+ */
+export function openSaveDialog({ sign = false, place = null } = {}) {
   if (!state.pages.length) return;
   const p = prefs.get('save', SAVE_DEFAULTS);
   const base = baseName();
@@ -72,6 +77,7 @@ export function openSaveDialog({ sign = false } = {}) {
   saveProtect.reset(inheritedPassword(pagesToSave()));
   saveSize.reset();
   openSignOptions(sign);
+  if (place) chooseField(place);
   renderOthers();
   updateSaveProtectNote();
   saveDlg.showModal();
@@ -147,6 +153,7 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
         progress(0.9, isCardSigner(signing.signer) ? t('Signing with your card… If Windows asks for your PIN, enter it in its window.') : t('Signing…'));
         return signPdf(bytes, signing.signer, {
           ...signing.options,
+          field: made.field ?? signing.options.field,
           unlockWith: made.unlockWith,
           onNote: (message) => notes.push(message),
           onTimestampError: (message) =>
@@ -171,7 +178,7 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
         progress,
         reserve: sizeReserve(signing, fields, made.password),
         // A page made into an image loses its form fields, the one to sign in included.
-        allowPages: signing?.options.field ? null : askPagesAsImages(name, max),
+        allowPages: signing?.options.field || signing?.options.copiedPlace ? null : askPagesAsImages(name, max),
       });
       return shrunk.bytes;
     });
@@ -193,9 +200,10 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
 
 /**
  * The PDF to save, before it's protected, and signed or given signature
- * fields: { bytes, password, unlockWith, kept }. password: to protect it with,
+ * fields: { bytes, password, unlockWith, kept, field }. password: to protect it with,
  * or null; unlockWith: what opens it once protected (see signPdf); kept: the
- * file it is, when that's kept as it is (bytes then is that file, protection and all).
+ * file it is, when that's kept as it is (bytes then is that file, protection and
+ * all, plus what was filled in); field: the one to sign in, when the PDF is a new one.
  */
 async function pdfToSave(pages, options, signing, progress) {
   const password = options.password ?? null;
@@ -204,33 +212,43 @@ async function pdfToSave(pages, options, signing, progress) {
   // protected file is kept as it is only for its signatures: otherwise it gets
   // the AES-256 protection the Save dialog promises.
   if (original && keepsProtection(original, password) && (original.signatures.count || (signing && !original.protection))) {
-    return { bytes: await readSource(original), password: null, unlockWith: original.protection?.crypt ?? '', kept: original };
+    return { bytes: await readFilled(original, pages), password: null, unlockWith: original.protection?.crypt ?? '', kept: original };
   }
   let bytes;
-  if (original && !original.signatures.count && (original.protection || password)) {
-    // The same file, unprotected (and protected again later): only its protection changes.
-    bytes = await readSource(original);
+  let field = null;
+  if (original && !original.signatures.count && (original.protection || password || original.form?.widgets)) {
+    // The same file, unprotected (and protected again later): only its protection
+    // changes, or what its form was filled in with.
+    bytes = await readFilled(original, pages);
     if (original.protection) bytes = await decryptPdf(bytes, original.protection.crypt);
   } else if (signing) {
-    const doc = await assemblePdf(pages, { ...options, onProgress: (f) => progress(f * 0.8) });
-    removeSignatureFields(doc);
+    const doc = await assemblePdf(pages, { ...options, stamps: false, onProgress: (f) => progress(f * 0.8) });
+    const place = signing.options.copiedPlace;
+    if (place) {
+      field = copiedField(doc, place.page, place.widget);
+      if (!field) throw new Error(t('The signature field to sign in is no longer in the PDF.'));
+    }
     bytes = await doc.save();
   } else {
     bytes = await buildPdf(pages, { ...options, onProgress: progress });
   }
-  return { bytes, password, unlockWith: password ?? '', kept: null };
+  return { bytes, password, unlockWith: password ?? '', kept: null, field };
 }
 
 /**
  * The PDF file the pages are when they are all of its pages, in order and
  * unchanged, with no page numbers or properties to add. Otherwise null: saving
- * makes a new PDF, which can't carry the file's signatures.
+ * makes a new PDF, which can't carry the file's signatures. What was filled in
+ * its form doesn't count as a change: it can be added to the file.
  */
 function unchangedSource(pages, { pageNumbers, title, author } = {}) {
   if (!pages.length || pageNumbers || title || author) return null;
   const source = state.sources.get(pages[0].sourceId);
   if (source?.kind !== 'pdf' || source.raster || !source.file || pages.length !== source.pageCount) return null;
   const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0);
+  // A form with fields missing from its list is put right in a new PDF, as programs
+  // that repair it when opening it would break a certification made on top.
+  if (source.form?.loose && !source.signatures.count) return null;
   return same ? source : null;
 }
 
@@ -269,6 +287,13 @@ async function readSource(source) {
     /* the file was changed, moved or deleted since it was opened */
   }
   throw new Error(t('“{name}” changed since PDF Tool opened it. Open it again.', { name: source.name }));
+}
+
+/** The file with what was filled in on its pages, which adds to its bytes and so keeps its signatures. */
+async function readFilled(source, pages) {
+  const bytes = await readSource(source);
+  const values = allValues(pages);
+  return values ? fillPdf(source, bytes, values) : bytes;
 }
 
 // ---- Password (part of the Save and Split dialogs) ----
@@ -720,15 +745,41 @@ function updateSignNote() {
   signEls.note.classList.toggle('warning', warning);
 }
 
-const fieldKey = (f) => f.ref.join(' ');
+const fieldKey = (f) => `${f.page} ${f.widget.join(' ')}`;
 
 /**
- * Offer the PDF's empty signature fields, when it is signed as it is: the first
- * one is chosen at first, as that's where the document expects a signature.
+ * The empty signature fields of the pages to save: [{ ref, widget, name, page,
+ * x, y, w, h }] (see emptySignatureFields), page being the position among them.
+ * In a new PDF they are copies of those of the files the pages come from, so ref
+ * isn't known yet: copied is true (see copiedField).
+ */
+function signableFields() {
+  const pages = pagesToSave();
+  const original = sameFileSource(pages, formChanges());
+  if (original) return (original.emptyFields ??= emptySignatureFields(original.lib));
+  return pages.flatMap((p, position) => {
+    const source = p.type === 'pdf' ? state.sources.get(p.sourceId) : null;
+    if (!source?.lib || !source.form?.widgets) return [];
+    source.places ??= signaturePlaces(source.lib);
+    return source.places
+      .filter((place) => place.page === p.index)
+      .map((place) => ({ ...place, ...placeBox(source.lib, place, p.rotation), page: position, copied: true }));
+  });
+}
+
+function chooseField(place) {
+  const key = fieldKey(place);
+  if (![...signEls.field.options].some((o) => o.value === key)) return;
+  signEls.field.value = key;
+  syncSignControls();
+}
+
+/**
+ * Offer the PDF's empty signature fields: the first one is chosen at first, as
+ * that's where the document expects a signature.
  */
 function updateFieldChoice() {
-  const original = sameFileSource(pagesToSave(), formChanges());
-  const fields = original ? (original.emptyFields ??= emptySignatureFields(original.lib)) : [];
+  const fields = signableFields();
   signEls.fieldRow.hidden = !fields.length;
   const keys = fields.map(fieldKey).join('|');
   if (signEls.field.dataset.keys === keys) return;
@@ -743,8 +794,7 @@ function updateFieldChoice() {
 /** The empty signature field chosen to sign in, or null for a new stamp. */
 function chosenField() {
   if (signEls.fieldRow.hidden || !signEls.field.value) return null;
-  const original = sameFileSource(pagesToSave(), formChanges());
-  return original?.emptyFields?.find((f) => fieldKey(f) === signEls.field.value) ?? null;
+  return signableFields().find((f) => fieldKey(f) === signEls.field.value) ?? null;
 }
 
 /** Show the stamp as it will look, at the size it will have. */
@@ -935,7 +985,8 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   const field = chosenField();
   const where = field ? null : resolvePlacement(pages);
   const options = {
-    field: field?.ref ?? null,
+    field: field && !field.copied ? field.ref : null,
+    copiedPlace: field?.copied ? { page: field.page, widget: field.widget } : null,
     place: where && { page: where.index, w: where.w, h: where.h, fx: where.fx, fy: where.fy },
     show: stampShow(),
     reason: signEls.reason.value.trim(),
@@ -1573,13 +1624,17 @@ const pv = {
   sub: $('#pv-sub'),
   prev: $('#pv-prev'),
   next: $('#pv-next'),
+  zoom: $('#pv-zoom'),
 };
+const PREVIEW_ZOOM = 2; // at most, when showing the page as wide as the window
+let previewZoomed = false;
 let previewId = null;
 let previewToken = 0;
 
 export function openPreview(id) {
   previewId = id;
   if (!pv.dlg.open) {
+    setPreviewZoom(false);
     pv.wrap.replaceChildren();
     pv.dlg.showModal();
   }
@@ -1611,17 +1666,90 @@ async function renderPreview() {
   const token = ++previewToken;
   const box = pv.wrap.getBoundingClientRect();
   const [vw, vh] = visualSize(page);
-  const fit = Math.max(0.05, Math.min(box.width / vw, box.height / vh));
+  const whole = Math.min(box.width / vw, box.height / vh);
+  const fit = Math.max(0.05, previewZoomed ? Math.max(whole, Math.min(PREVIEW_ZOOM, (box.width - 24) / vw)) : whole);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  try {
-    const canvas = await renderPage(page, { scale: fit * dpr, rotation: page.rotation });
-    if (token !== previewToken) return;
+  const draw = async () => {
+    const canvas = await renderPage(state.pages[indexOfPage(previewId)], { scale: fit * dpr, rotation: page.rotation });
     canvas.style.width = `${canvas.width / dpr}px`;
     canvas.style.height = `${canvas.height / dpr}px`;
-    pv.wrap.replaceChildren(canvas);
+    return canvas;
+  };
+  try {
+    const [canvas, fields] = await Promise.all([draw(), fieldsToFill(page)]);
+    if (token !== previewToken) return;
+    const sheet = document.createElement('div');
+    sheet.className = 'pv-sheet';
+    sheet.append(canvas);
+    if (fields.length) {
+      pv.sub.textContent = [describePage(page), describeFields(fields)].filter(Boolean).join(' · ');
+      const source = state.sources.get(page.sourceId);
+      const pdfPage = await source.pdf.getPage(page.index + 1);
+      if (token !== previewToken) return;
+      const viewport = pdfPage.getViewport({ scale: fit, rotation: normAngle(pdfPage.rotate + page.rotation) });
+      const layer = formLayer(page, fields, viewport, {
+        onChange: (field, value) => fillIn(field, value, { page, fields, sheet, layer, draw, current: () => token === previewToken }),
+        onSign: (field) => {
+          const position = indexOfPage(page.id);
+          pv.dlg.close();
+          openSaveDialog({ sign: true, place: { page: position, widget: field.id.split('R').map(Number) } });
+        },
+      });
+      sheet.append(layer);
+    }
+    pv.wrap.replaceChildren(sheet);
   } catch (err) {
     if (token === previewToken) reportError(t('Couldn’t show this page'), err);
   }
+}
+
+/** The page's fields that can be filled in or signed in, from the preview. */
+async function fieldsToFill(page) {
+  const source = page.type === 'pdf' ? state.sources.get(page.sourceId) : null;
+  if (!source || (source.form && !source.form.widgets)) return [];
+  const fields = await pageFields(source, page.index);
+  // A certification that allows no changes allows no values either.
+  if (source.signatures?.locked) return [];
+  return source.lib ? fields : fields.filter((f) => f.kind !== 'signature');
+}
+
+function describeFields(fields) {
+  const n = new Set(fields.filter((f) => f.kind !== 'signature').map((f) => f.key)).size;
+  return n ? tn(n, '{n} field to fill in', '{n} fields to fill in') : '';
+}
+
+// One value at a time, as each builds on the pages the one before left.
+let filling = Promise.resolve();
+
+/** Give a field a value, as one undoable step, and draw the page with it. */
+function fillIn(field, value, { page, fields, sheet, layer, draw, current }) {
+  filling = filling
+    .then(async () => {
+      const before = state.pages;
+      const after = await withFieldValue(before, page.id, field, value);
+      if (state.pages !== before) throw new Error(t('The pages changed meanwhile. Try again.'));
+      commit(after);
+      if (!current()) return;
+      updateLayer(layer, after[indexOfPage(page.id)], fields);
+      const canvas = await draw();
+      if (current()) sheet.querySelector('canvas').replaceWith(canvas);
+    })
+    .catch((err) => reportError(t('Couldn’t fill in the field'), err));
+  return filling;
+}
+
+/** The page as wide as the window, to read or fill it in, or else whole. */
+function setPreviewZoom(on) {
+  previewZoomed = on;
+  pv.wrap.classList.toggle('zoomed', on);
+  pv.zoom.setAttribute('aria-pressed', String(on));
+  pv.zoom.querySelector('use').setAttribute('href', on ? '#i-zoom-out' : '#i-zoom-in');
+}
+
+function previewZoom() {
+  setPreviewZoom(!previewZoomed);
+  pv.wrap.scrollTo(0, 0);
+  renderPreview();
 }
 
 function previewStep(delta) {
@@ -1652,17 +1780,20 @@ pv.prev.addEventListener('click', () => previewStep(-1));
 pv.next.addEventListener('click', () => previewStep(1));
 $('#pv-rotl').addEventListener('click', () => previewRotate(-90));
 $('#pv-rotr').addEventListener('click', () => previewRotate(90));
+pv.zoom.addEventListener('click', previewZoom);
 $('#pv-delete').addEventListener('click', previewDelete);
 $('#pv-close').addEventListener('click', () => pv.dlg.close());
 pv.dlg.addEventListener('click', (e) => {
   if (e.target === pv.dlg || e.target.id === 'pv-stage' || e.target === pv.wrap) pv.dlg.close();
 });
 pv.dlg.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
   else if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') previewStep(1);
   else if (key === 'r') previewRotate(e.shiftKey ? -90 : 90);
   else if (key === 'l') previewRotate(-90);
+  else if (key === 'z') previewZoom();
   else if (key === 'Delete') previewDelete();
   else return;
   e.preventDefault();

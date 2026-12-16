@@ -66,6 +66,7 @@ the same as on Windows except digital signatures, which need Windows.
 | Task | How |
 | --- | --- |
 | **Merge PDFs** | Add several PDFs (button, Ctrl+O, or drag them onto the window) and click **Save PDF**. |
+| **See which file each page comes from** | Every file you add gets a colour, shown along the top of each of its pages and on the file in the sidebar. The first page of each group carries a tab with the file's name; where a group continues on a new row, a short tab marks it. Click a tab to select that whole group of pages. |
 | **Reorder pages** | Drag pages. Select several first (Ctrl/Shift+click) to move them together. You can also use the toolbar arrows, Alt+←/→, or **Move to page number** (M). |
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
@@ -78,12 +79,14 @@ the same as on Windows except digital signatures, which need Windows.
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
 | **Maximum file size** | For upload forms with a size limit: in the **Save PDF** dialog, open **File size**, tick **Keep the PDF under a maximum size** and type it in MB (Split has the same option, for each file). PDF Tool makes the PDF only as small as needed, with the best quality that fits: first without losing anything, then by making its photos and scans lighter (text stays text). If that's still not enough, it offers to turn the pages into images. 1 MB counts as 1,000,000 bytes, so the file fits however the site counts. |
 | **Passwords** | In the **Save PDF** dialog, open **Password**, tick **Require a password to open the PDF** and type the password twice. The PDF is encrypted with AES-256 (Split has the same option). A password-protected PDF asks for its password when you open it; what you save from it gets the same password (extracted pages too), unless you untick the box to remove it or type another one. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
+| **Fill in forms** | Double-click a page of a PDF with fillable fields (or click **Fill in** in the message that appears) and type in its fields, tick its boxes or choose from its lists. Z makes the page larger. What you fill in shows on the page, can be undone, and stays editable in the saved PDF. A place left for a signature says **Sign here**: click it to sign there. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**, or click **Sign here** on it in the preview. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
-| **Preview** | Double-click a page (or Enter). Arrow keys flip through pages. |
+| **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. |
 | **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
+| **Light or dark** | PDF Tool follows your system's light or dark mode. Choose one under **Appearance** at the bottom of the sidebar. |
 
 Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes the thumbnails.
 
@@ -98,10 +101,17 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 - A signed PDF keeps its signatures when you sign it or save it with the same
   password. Adding, changing or removing its password makes a new PDF, which
   can't keep them (the Save dialog warns you).
-- Bookmarks (the outline) and fillable form fields from source PDFs aren't
-  carried into the saved file, except when you save all of a PDF's pages
-  unchanged and only add, change or remove its password. Form fields still show
-  their contents but may stop being fillable.
+- **Forms:** fillable fields keep working when you merge, split, reorder or
+  duplicate pages. When two files (or two copies of a page) have a field with
+  the same name, the second one gets a number added to its name, so that each
+  keeps its own value. Filling in a signed PDF keeps its signatures, unless it
+  was certified against any change. The forms' own scripts don't run in PDF
+  Tool, so a total that a form works out by itself isn't updated until you open
+  it in a program such as Acrobat. A PDF made by printing a form ("Microsoft
+  Print to PDF") is only a picture of it, with no fields to fill in or sign in.
+- Bookmarks (the outline) from source PDFs aren't carried into the saved file,
+  except when you save all of a form's pages in their order, or only add, change
+  or remove a PDF's password.
 - **Word documents converted by PDF Tool itself** look close to Word, but
   not always the same: a line or a page can break elsewhere, and some things
   aren't drawn (charts and drawings saved as EMF/WMF, text in other scripts
@@ -229,7 +239,8 @@ server.py              localhost web server, Python standard library only
 build.cmd / build.ps1  builds dist\ (see above)
 app/                   the web app itself
   index.html           page structure, dialogs and icons
-  css/styles.css       styling (light and dark themes)
+  css/styles.css       styling: light and dark, each file's divider colours
+  js/theme.js          applies the chosen appearance before the page is drawn
   js/main.js           wiring: buttons, keyboard, drag-and-drop of files
   js/store.js          app state and undo/redo
   js/actions.js        page-list edits (move, rotate, duplicate…)
@@ -245,6 +256,9 @@ app/                   the web app itself
                        AES-256) and protecting them (AES-256)
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
+  js/forms.js          form fields: reading them, filling them in, and keeping them
+                       working in the PDFs made from their pages
+  js/form-layer.js     the boxes to fill in over a page in the preview
   js/sign.js           digital signatures: incremental updates, stamp, byte range,
                        long-term validation data, document timestamp, certification,
                        signature fields for others
@@ -260,7 +274,8 @@ app/                   the web app itself
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,
                        docx-preview 0.4.1, @pdf-lib/fontkit 1.1.1 (with one fix, see
                        its licence file), and in vendor/fonts the Carlito, Caladea
-                       and Liberation fonts (licences in vendor/licenses)
+                       and Liberation fonts and, in vendor/fonts/ui, Archivo, the
+                       app's own typeface (licences in vendor/licenses)
 packaging/
   launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window
                        (with a secret for the signing helper in its address),

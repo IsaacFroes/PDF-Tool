@@ -2,6 +2,8 @@
 // small queue that produces cached thumbnails.
 
 import { state } from './store.js';
+import { withValues } from './forms.js';
+import { WITH_VALUES } from './pdfjs.js';
 import { imageLayout, layoutKey } from './geometry.js';
 import { canvasToBlob, normAngle } from './util.js';
 
@@ -34,7 +36,10 @@ export async function renderPage(page, { scale, rotation = 0 }) {
     const pdfPage = await source.pdf.getPage(page.index + 1);
     const viewport = pdfPage.getViewport({ scale, rotation: normAngle(pdfPage.rotate + rotation) });
     const canvas = makeCanvas(viewport.width, viewport.height);
-    await pdfPage.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    const canvasContext = canvas.getContext('2d');
+    await withValues(source.pdf, page.values, () =>
+      pdfPage.render({ canvasContext, viewport, ...(page.values ? { annotationMode: WITH_VALUES } : {}) }),
+    ).promise;
     pdfPage.cleanup();
     return canvas;
   }
@@ -67,7 +72,7 @@ let running = 0;
 
 /** Pages that look the same share a key (and so a thumbnail). Blank pages need none. */
 export function thumbKey(page) {
-  if (page.type === 'pdf') return `pdf:${page.sourceId}:${page.index}`;
+  if (page.type === 'pdf') return `pdf:${page.sourceId}:${page.index}${page.values ? `:${JSON.stringify(page.values)}` : ''}`;
   if (page.type === 'image') return `img:${page.sourceId}:${layoutKey(page.layout)}`;
   return null;
 }

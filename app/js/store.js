@@ -4,7 +4,8 @@
 
 import { imageLayout } from './geometry.js';
 
-const COLORS = ['#2f6fed', '#e5484d', '#12a594', '#f5a524', '#8e4ec6', '#e93d82', '#0b9ae0', '#f76b15', '#46a758', '#6e56cf'];
+// Each file's divider colour: CSS variables (styles.css) that change with light and dark.
+const COLORS = 8;
 const UNDO_LIMIT = 150;
 
 let idCounter = 0;
@@ -12,8 +13,8 @@ let colorCounter = 0;
 const newId = (prefix) => `${prefix}${++idCounter}`;
 
 export const state = {
-  sources: new Map(), // id -> { id, kind: 'pdf'|'image', name, color, ... }
-  pages: [], // [{ id, type: 'pdf'|'image'|'blank', sourceId, index, layout, w, h, rotation }]
+  sources: new Map(), // id -> { id, kind: 'pdf'|'image', name, size, color, ink, ... }
+  pages: [], // [{ id, type: 'pdf'|'image'|'blank', sourceId, index, layout, w, h, rotation, values }]; values: filled-in form fields (see forms.js)
   selection: new Set(), // page ids
   anchor: null, // where shift-click ranges start
   cursor: null, // page with keyboard focus
@@ -41,7 +42,9 @@ export function notify() {
 
 export function addSource(source) {
   source.id = newId('s');
-  source.color = COLORS[colorCounter++ % COLORS.length];
+  const n = (colorCounter++ % COLORS) + 1;
+  source.color = `var(--file-${n})`;
+  source.ink = `var(--file-${n}-ink)`;
   state.sources.set(source.id, source);
   return source;
 }

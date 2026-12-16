@@ -18,6 +18,7 @@ let dragGroup = null;
 let lastDragEnd = 0;
 let lastOrder = [];
 let dropMarker = null;
+let rowsQueued = false;
 
 /**
  * handlers: onCardAction(action, id), onContextMenu(x, y, id|null), onOpen(id)
@@ -27,11 +28,13 @@ export function initGrid(gridEl, scrollerEl, eventHandlers) {
   scroller = scrollerEl;
   handlers = eventHandlers;
   observer = new IntersectionObserver(onIntersect, { root: scroller, rootMargin: '600px 0px' });
+  // Width, zoom and the sidebar change where rows break.
+  new ResizeObserver(queueRowStarts).observe(grid);
 
   grid.addEventListener('click', onClick);
   grid.addEventListener('dblclick', (e) => {
     const el = e.target.closest('.card');
-    if (el && !e.target.closest('.actions, .check')) handlers.onOpen(el.dataset.id);
+    if (el && !e.target.closest('.actions, .check, .tab')) handlers.onOpen(el.dataset.id);
   });
   scroller.addEventListener('click', (e) => {
     if (!e.target.closest('.card, .empty') && performance.now() - lastDragEnd > 150 && state.selection.size) setSelection([]);
@@ -53,7 +56,7 @@ export function initGrid(gridEl, scrollerEl, eventHandlers) {
     fallbackTolerance: 6,
     delay: 180,
     delayOnTouchOnly: true,
-    filter: '.actions, .check',
+    filter: '.actions, .check, .tab',
     preventOnFilter: false,
     draggable: '.card',
     ghostClass: 'is-placeholder',
@@ -84,7 +87,7 @@ export function renderGrid() {
       cards.set(page.id, el);
       created.push(el);
     }
-    updateCard(el, page, i);
+    updateCard(el, page, i, pages[i - 1]);
     seen.add(page.id);
   });
   for (const [id, el] of cards) {
@@ -104,6 +107,7 @@ export function renderGrid() {
   for (const el of created) observer.observe(el);
   grid.classList.toggle('has-selection', state.selection.size > 0);
   lastOrder = pages.map((p) => p.id);
+  if (!sorting) queueRowStarts();
 
   if (before) {
     for (const [el, r0] of before) {
@@ -119,6 +123,33 @@ export function renderGrid() {
   }
 }
 
+function queueRowStarts() {
+  if (rowsQueued) return;
+  rowsQueued = true;
+  requestAnimationFrame(() => {
+    rowsQueued = false;
+    if (!sorting) markRowStarts();
+  });
+}
+
+// A run of pages from one file that wraps onto a new row repeats a short tab at
+// the start of that row, so the pages there still read as part of their file.
+function markRowStarts() {
+  let previous = null;
+  let previousTop = 0;
+  for (const el of grid.children) {
+    const top = el.offsetTop;
+    const page = el._page;
+    const cont = !!previous && top !== previousTop && page?.type !== 'blank' && page?.sourceId === previous._page?.sourceId;
+    if (el._c.cont !== cont) {
+      el._c.cont = cont;
+      el.classList.toggle('cont', cont);
+    }
+    previous = el;
+    previousTop = top;
+  }
+}
+
 function rectsOfVisibleCards() {
   const rects = new Map();
   for (const el of cards.values()) if (el._visible) rects.set(el, el.getBoundingClientRect());
@@ -130,6 +161,7 @@ const CARD_TEXT = {
   left: escapeHtml(t('Rotate left')),
   right: escapeHtml(t('Rotate right')),
   preview: escapeHtml(t('Preview')),
+  run: escapeHtml(t('Select this group of pages')),
   delete: escapeHtml(t('Delete')),
 };
 
@@ -138,6 +170,7 @@ function createCard() {
   el.className = 'card';
   el.setAttribute('role', 'option');
   el.innerHTML = `
+    <button type="button" class="tab caps" tabindex="-1" title="${CARD_TEXT.run}"></button>
     <button type="button" class="check" tabindex="-1" aria-label="${CARD_TEXT.select}">${icon('check')}</button>
     <div class="actions">
       <button type="button" data-act="rotate-left" tabindex="-1" title="${CARD_TEXT.left}">${icon('rotate-ccw')}</button>
@@ -151,7 +184,7 @@ function createCard() {
   return el;
 }
 
-function updateCard(el, page, i) {
+function updateCard(el, page, i, previous) {
   const c = el._c;
   el._page = page;
   if (c.id !== page.id) {
@@ -197,6 +230,12 @@ function updateCard(el, page, i) {
     c.label = labelKey;
     setLabel(el, page);
   }
+  // The first page of each run of pages from one file carries that file's divider tab.
+  const first = page.type !== 'blank' && page.sourceId !== previous?.sourceId;
+  if (c.first !== first) {
+    c.first = first;
+    el.classList.toggle('first', first);
+  }
   ensureThumb(el, page);
 }
 
@@ -206,7 +245,8 @@ function setLabel(el, page) {
   el.classList.toggle('blank', page.type === 'blank');
   if (page.type === 'blank') {
     text.textContent = t('Blank page');
-    src.style.removeProperty('--c');
+    el.style.removeProperty('--c');
+    el.style.removeProperty('--ci');
     src.title = t('Blank page');
     return;
   }
@@ -220,7 +260,9 @@ function setLabel(el, page) {
     text.textContent = name;
     src.title = t('{name} (image)', { name: source.name });
   }
-  src.style.setProperty('--c', source.color);
+  el.style.setProperty('--c', source.color);
+  el.style.setProperty('--ci', source.ink);
+  el.querySelector('.tab').textContent = name;
 }
 
 // ---- Thumbnails (loaded lazily as cards come near the viewport) ----
@@ -291,6 +333,7 @@ function onClick(e) {
   const action = e.target.closest('[data-act]');
   if (action) return handlers.onCardAction(action.dataset.act, id);
   if (e.target.closest('.check')) return toggle(id);
+  if (e.target.closest('.tab')) return selectRun(id);
   if (e.shiftKey) selectRange(id, e.ctrlKey || e.metaKey);
   else if (e.ctrlKey || e.metaKey) toggle(id);
   else setSelection([id], { anchor: id, cursor: id });
@@ -301,6 +344,20 @@ function toggle(id) {
   if (next.has(id)) next.delete(id);
   else next.add(id);
   setSelection(next, { anchor: id, cursor: id });
+}
+
+/** Select the run of pages from one file that starts at this page. */
+// The whole run of pages from one file around this page (a continuation tab sits
+// partway through it).
+function selectRun(id) {
+  const i = indexOfPage(id);
+  const sourceId = state.pages[i].sourceId;
+  let start = i;
+  let end = i;
+  while (start > 0 && state.pages[start - 1].sourceId === sourceId) start--;
+  while (end + 1 < state.pages.length && state.pages[end + 1].sourceId === sourceId) end++;
+  const ids = state.pages.slice(start, end + 1).map((p) => p.id);
+  setSelection(ids, { anchor: ids[0], cursor: ids.at(-1) });
 }
 
 function selectRange(toId, additive) {
