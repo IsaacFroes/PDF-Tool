@@ -172,6 +172,11 @@ async function render(docx, root, spaced) {
     useBase64URL: true,
     experimental: true,
   });
+  // A document can leave out its page size and margins: then A4 and 2.54 cm, as in Word.
+  for (const { style } of body.querySelectorAll(`section.${CLASS}`)) {
+    if (!style.width) [style.width, style.minHeight] = ['210mm', '297mm'];
+    if (!style.paddingLeft) style.padding = '25.4mm';
+  }
   await Promise.all([...body.querySelectorAll('img')].map((img) => img.decode().catch(() => {})));
   contextualSpacing(body, spaced);
   markers(body);

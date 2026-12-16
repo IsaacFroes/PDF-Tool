@@ -23,10 +23,17 @@ import websocket
 
 PORT = 9447
 
-# The number of pages; whether signing answers as it should here; whether the page was
-# kept from the network, and from the program's other files.
+# The pages with their picture drawn, each one's width for a height of 100, and the colour
+# in the middle of the image's; whether signing answers as it should here; whether the page
+# was kept from the network, and from the program's other files.
 LOOK = """(async () => ({
-  pages: document.querySelectorAll('.card').length,
+  pages: document.querySelectorAll('.card.loaded').length,
+  shapes: [...document.querySelectorAll('.card .sheet')].map((e) => Math.round((e.clientWidth / e.clientHeight) * 100)),
+  colour: [...document.querySelectorAll('.card.loaded .sheet img')].slice(1, 2).map((img) => {
+    const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+    canvas.drawImage(img, img.naturalWidth / 2, img.naturalHeight / 2, 1, 1, 0, 0, 1, 1);
+    return [...canvas.getImageData(0, 0, 1, 1).data].map((v) => Math.round(v / 16)).join(' ');
+  })[0],
   files: [...document.querySelectorAll('#file-list .name')].map((e) => e.textContent),
   messages: [...document.querySelectorAll('.toast-msg')].map((e) => e.textContent),
   signing: await fetch('/__pdftool_sign/certs', { method: 'POST', body: 'lang=en' }).then((r) => r.status),
@@ -97,7 +104,7 @@ def main():
         with open(files[-1], "wb") as f:
             f.write(data)
     process = subprocess.Popen([program, f"--user-data-dir={folder}/settings", f"--remote-debugging-port={PORT}", *files])
-    look = {}
+    look, started = {}, time.time()
     try:
         end = time.time() + 90
         while not (window := find_window()):
@@ -110,14 +117,15 @@ def main():
             if look.get("pages") == 3:
                 break
             time.sleep(0.5)
+        print(f"Looked after {time.time() - started:.1f} s")
         time.sleep(1)
         with open(picture, "wb") as f:
             f.write(base64.b64decode(ask(socket, "Page.captureScreenshot", format="png")["data"]))
     finally:
-        process.terminate()
+        process.kill()  # asked to quit, it would ask about the pages that weren't saved
         process.wait(20)
     print(json.dumps(look, ensure_ascii=True, indent=2))
-    expected = {"pages": 3, "signing": 200 if os.name == "nt" else 501, "network": "blocked", "outside": 404, "node": "undefined undefined"}
+    expected = {"pages": 3, "shapes": [71, 71, 71], "colour": "3 7 13 16", "signing": 200 if os.name == "nt" else 501, "network": "blocked", "outside": 404, "node": "undefined undefined"}
     wrong = {key: look.get(key) for key, value in expected.items() if look.get(key) != value}
     if wrong:
         sys.exit(f"Not as expected: {wrong}")
