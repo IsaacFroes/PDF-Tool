@@ -187,176 +187,207 @@
   </div>
 
   <!-- Save -->
-  <dialog class="dialog" id="dlg-save">
+  <dialog class="dialog" id="dlg-save" aria-labelledby="save-title">
     <form method="dialog">
-      <header><h2>Save PDF</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <header><h2 id="save-title">Save PDF</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
       <div class="dialog-body">
         <label class="field"><span>File name</span><input id="save-name" required spellcheck="false"></label>
-        <fieldset class="field">
+        <fieldset class="field inline">
           <legend>Pages</legend>
-          <label class="radio"><input type="radio" name="save-scope" value="all" checked> All pages <span class="muted" id="save-count-all"></span></label>
-          <label class="radio"><input type="radio" name="save-scope" value="selected" id="save-scope-selected"> Selected pages only <span class="muted" id="save-count-sel"></span></label>
+          <div class="radios">
+            <label class="radio"><input type="radio" name="save-scope" value="all" checked> All pages <span class="muted" id="save-count-all"></span></label>
+            <label class="radio"><input type="radio" name="save-scope" value="selected" id="save-scope-selected"> Selected pages only <span class="muted" id="save-count-sel"></span></label>
+          </div>
         </fieldset>
-        <details class="group">
-          <summary>Page numbers</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="pn-on"> Add page numbers</label>
-            <div class="row">
-              <label class="field"><span>Format</span>
-                <select id="pn-format">
-                  <option value="n">1</option>
-                  <option value="page-n">Page 1</option>
-                  <option value="n-of-total">1 / 10</option>
-                  <option value="page-n-of-total">Page 1 of 10</option>
-                </select>
-              </label>
-              <label class="field"><span>Position</span>
-                <select id="pn-pos">
-                  <option value="bottom-center">Bottom center</option>
-                  <option value="bottom-right">Bottom right</option>
-                  <option value="bottom-left">Bottom left</option>
-                  <option value="top-center">Top center</option>
-                  <option value="top-right">Top right</option>
-                  <option value="top-left">Top left</option>
-                </select>
-              </label>
+        <!-- Whether the PDF gets signed. Set by the Sign button, and here by "Digital signature" and "Don't sign". -->
+        <input type="checkbox" id="sign-on" hidden>
+        <div class="sign-options" id="sign-options" hidden>
+          <section class="sign-part" aria-labelledby="sign-cert-title">
+            <div class="sign-head">
+              <span class="field-label" id="sign-cert-title">Certificate</span>
+              <button class="btn ghost sm" type="button" id="sign-refresh" title="Look for certificates again, for example after inserting a card"><svg class="icon"><use href="#i-refresh"/></svg>Refresh</button>
             </div>
-            <div class="row">
-              <label class="field"><span>Start at</span><input type="number" id="pn-start" value="1" min="0" max="99999"></label>
-              <label class="field"><span>Text size</span><input type="number" id="pn-size" value="10" min="6" max="48"></label>
+            <div class="cert-list" id="cert-list"></div>
+            <div class="row" id="cert-file" hidden>
+              <label class="field"><span>Certificate file</span><input type="file" id="pfx-file" accept=".pfx,.p12,application/x-pkcs12"></label>
+              <label class="field"><span>Password</span><input type="password" id="pfx-password" autocomplete="off"></label>
             </div>
-          </div>
-        </details>
-        <details class="group">
-          <summary>Document properties</summary>
-          <div class="group-body">
-            <label class="field"><span>Title</span><input id="meta-title" placeholder="Optional"></label>
-            <label class="field"><span>Author</span><input id="meta-author" placeholder="Optional"></label>
-          </div>
-        </details>
-        <details class="group" id="size-group">
-          <summary>File size</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="size-on"> Keep the PDF under a maximum size</label>
-            <div class="size-fields" id="size-fields" hidden>
-              <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
-              <p class="hint">PDF Tool makes it only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Its text stays text.</p>
-            </div>
-            <p class="sign-note" id="size-note" hidden></p>
-            <p class="field-error" id="size-error" role="alert" hidden></p>
-          </div>
-        </details>
-        <details class="group" id="protect-group">
-          <summary>Password</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="protect-on"> Require a password to open the PDF</label>
-            <div class="protect-fields" id="protect-fields" hidden>
-              <div class="row">
-                <label class="field"><span>Password</span><input type="password" id="protect-password" autocomplete="new-password" spellcheck="false"></label>
-                <label class="field"><span>Repeat the password</span><input type="password" id="protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+            <p class="hint" id="sign-card-hint" hidden>DNIe or another ID card? Put it in the reader and click Refresh.</p>
+            <p class="sign-note" id="sign-note" hidden></p>
+          </section>
+          <section class="sign-part" aria-labelledby="sign-stamp-title">
+            <span class="field-label" id="sign-stamp-title">Signature stamp</span>
+            <div class="stamp-setup">
+              <button class="stamp-preview" type="button" id="stamp-preview" title="Change where the signature goes and its size"><svg aria-hidden="true"></svg></button>
+              <div class="stamp-place">
+                <label class="field" id="sign-field-row" hidden><span>Sign in</span><select id="sign-field"></select></label>
+                <span id="place-summary"></span>
+                <button class="btn sm" type="button" id="place-open"><svg class="icon"><use href="#i-move-to"/></svg>Change place or size…</button>
               </div>
-              <label class="checkbox"><input type="checkbox" id="protect-show"> Show the password</label>
-              <p class="hint">Encrypted with AES-256. Keep the password safe: without it, no one can open the PDF, not even PDF Tool.</p>
             </div>
-            <p class="sign-note" id="protect-note" hidden></p>
-            <p class="field-error" id="protect-error" role="alert" hidden></p>
-          </div>
-        </details>
-        <details class="group" id="sign-group">
-          <summary>Digital signature</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="sign-on"> Sign with a certificate or ID card (DNIe)</label>
-            <div class="sign-options" id="sign-options" hidden>
-              <div class="sign-head">
-                <span class="field-label">Certificate</span>
-                <button class="btn ghost sm" type="button" id="sign-refresh" title="Look for certificates again, for example after inserting a card"><svg class="icon"><use href="#i-refresh"/></svg>Refresh</button>
-              </div>
-              <div class="cert-list" id="cert-list"></div>
-              <div class="row" id="cert-file" hidden>
-                <label class="field"><span>Certificate file</span><input type="file" id="pfx-file" accept=".pfx,.p12,application/x-pkcs12"></label>
-                <label class="field"><span>Password</span><input type="password" id="pfx-password" autocomplete="off"></label>
-              </div>
-              <p class="hint">Using a DNIe or another ID card? Put it in the reader and click Refresh. Windows asks for the PIN when you sign.</p>
-              <p class="sign-note" id="sign-note" hidden></p>
-              <span class="field-label">Signature stamp</span>
-              <label class="field" id="sign-field-row" hidden><span>Sign in</span><select id="sign-field"></select></label>
-              <div class="stamp-setup">
-                <button class="stamp-preview" type="button" id="stamp-preview" title="Change where the signature goes and its size"><svg aria-hidden="true"></svg></button>
-                <div class="stamp-place">
-                  <span id="place-summary"></span>
-                  <button class="btn sm" type="button" id="place-open"><svg class="icon"><use href="#i-move-to"/></svg>Change place or size…</button>
+          </section>
+        </div>
+        <div class="options">
+          <div class="options-part" id="sign-rows" hidden>
+            <details class="group" id="stamp-group">
+              <summary><span class="group-name">What the stamp shows</span><span class="group-value" id="stamp-value"></span></summary>
+              <div class="group-body">
+                <fieldset class="stamp-show" aria-label="Show on the stamp">
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="heading"> “Digitally signed by”</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="name"> Name</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="id"> DNI / NIE number</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="date"> Date</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="time"> Time</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="issuer"> Certificate issuer</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="reason"> Reason</label>
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="location"> Location</label>
+                </fieldset>
+                <div class="stamp-image">
+                  <label class="checkbox"><input type="checkbox" name="stamp-show" value="image" id="stamp-image-on"> Handwritten signature or logo</label>
+                  <span class="stamp-image-thumb" id="stamp-image-thumb" hidden><img alt="The stamp’s picture"></span>
+                  <div class="stamp-image-buttons">
+                    <button class="btn sm" type="button" id="stamp-image-choose"><svg class="icon"><use href="#i-image"/></svg>Choose image…</button>
+                    <button class="btn sm" type="button" id="stamp-image-draw"><svg class="icon"><use href="#i-pen"/></svg>Draw…</button>
+                    <button class="btn ghost sm" type="button" id="stamp-image-remove" hidden>Remove</button>
+                  </div>
+                  <input type="file" id="stamp-image-file" accept="image/png,image/jpeg,image/webp" hidden>
                 </div>
+                <label class="field stamp-lang"><span>Language of the stamp</span>
+                  <select id="stamp-lang">
+                    <option value="es">Español</option>
+                    <option value="pt">Português</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
               </div>
-              <fieldset class="stamp-show">
-                <legend class="field-label">Show on the stamp</legend>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="heading"> “Digitally signed by”</label>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="name"> Name</label>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="id"> DNI / NIE number</label>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="date"> Date</label>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="time"> Time</label>
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="issuer"> Certificate issuer</label>
-              </fieldset>
-              <div class="stamp-image">
-                <label class="checkbox"><input type="checkbox" name="stamp-show" value="image" id="stamp-image-on"> Handwritten signature or logo</label>
-                <span class="stamp-image-thumb" id="stamp-image-thumb" hidden><img alt="The stamp’s picture"></span>
-                <div class="stamp-image-buttons">
-                  <button class="btn sm" type="button" id="stamp-image-choose"><svg class="icon"><use href="#i-image"/></svg>Choose image…</button>
-                  <button class="btn sm" type="button" id="stamp-image-draw"><svg class="icon"><use href="#i-pen"/></svg>Draw…</button>
-                  <button class="btn ghost sm" type="button" id="stamp-image-remove" hidden>Remove</button>
+            </details>
+            <details class="group" id="why-group">
+              <summary><span class="group-name">Reason and location</span><span class="group-value" id="why-value"></span></summary>
+              <div class="group-body">
+                <div class="row">
+                  <label class="field"><span>Reason</span><input id="sign-reason" placeholder="Optional"></label>
+                  <label class="field"><span>Location</span><input id="sign-location" placeholder="Optional, e.g. a city"></label>
                 </div>
-                <input type="file" id="stamp-image-file" accept="image/png,image/jpeg,image/webp" hidden>
+                <p class="hint">Stored in the signature, also when the stamp doesn’t show them.</p>
               </div>
-              <div class="row">
-                <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="reason"> Reason</label><input id="sign-reason" placeholder="Optional" aria-label="Reason"></div>
-                <div class="field"><label class="checkbox"><input type="checkbox" name="stamp-show" value="location"> Location</label><input id="sign-location" placeholder="Optional, e.g. a city" aria-label="Location"></div>
-              </div>
-              <p class="hint">The reason and location are stored in the signature even when the stamp doesn’t show them.</p>
-              <label class="field stamp-lang"><span>Language of the stamp</span>
-                <select id="stamp-lang">
-                  <option value="es">Español</option>
-                  <option value="pt">Português</option>
-                  <option value="en">English</option>
-                </select>
-              </label>
-              <div class="tsa-row">
+            </details>
+            <details class="group" id="tsa-group">
+              <summary><span class="group-name">Timestamp and long-term validation</span><span class="group-value" id="tsa-value"></span></summary>
+              <div class="group-body">
                 <label class="checkbox"><input type="checkbox" id="tsa-on"> Add a trusted timestamp</label>
-                <input id="tsa-url" list="tsa-servers" spellcheck="false" autocomplete="off" aria-label="Timestamp server">
-                <datalist id="tsa-servers">
-                  <option value="http://timestamp.sectigo.com/qualified">Sectigo, qualified in the EU</option>
-                  <option value="http://tss.accv.es:8318/tsa">ACCV, qualified in the EU (Spain)</option>
-                  <option value="http://timestamp.digicert.com">DigiCert</option>
-                  <option value="https://freetsa.org/tsr">FreeTSA</option>
-                </datalist>
+                <div class="under-checkbox" id="tsa-fields">
+                  <input id="tsa-url" list="tsa-servers" spellcheck="false" autocomplete="off" aria-label="Timestamp server">
+                  <datalist id="tsa-servers">
+                    <option value="http://timestamp.sectigo.com/qualified">Sectigo, qualified in the EU</option>
+                    <option value="http://tss.accv.es:8318/tsa">ACCV, qualified in the EU (Spain)</option>
+                    <option value="http://timestamp.digicert.com">DigiCert</option>
+                    <option value="https://freetsa.org/tsr">FreeTSA</option>
+                  </datalist>
+                  <p class="hint">An online server certifies when you signed. It receives only a fingerprint of the signature, never the document.</p>
+                </div>
+                <label class="checkbox"><input type="checkbox" id="ltv-on"> Keep it verifiable for years (long-term validation)</label>
+                <div class="under-checkbox">
+                  <p class="hint">Adds what’s needed to check the signature even after your certificate expires (PAdES B-LT and B-LTA).</p>
+                </div>
+                <p class="hint">Before signing, PDF Tool also checks online that your certificate hasn’t been revoked.</p>
               </div>
-              <p class="hint">A timestamp server certifies, with its own trusted clock, when you signed. It needs internet and receives only a fingerprint of the signature, never the document. Before signing, PDF Tool also checks online that your certificate hasn’t been revoked.</p>
-              <label class="checkbox"><input type="checkbox" id="ltv-on"> Keep it verifiable for years (long-term validation)</label>
-              <p class="hint">Adds to the PDF the certificates and the issuers’ answers that your certificate isn’t revoked, and with a timestamp, a timestamp of the whole document (PAdES B-LT and B-LTA). The signature can then be checked even after your certificate expires.</p>
-              <label class="field" id="certify-row"><span>Certify the document</span>
-                <select id="sign-certify">
-                  <option value="0">No, an ordinary signature</option>
-                  <option value="2">Yes: afterwards, only filling in forms and signing</option>
-                  <option value="3">Yes: afterwards, only forms, signing and comments</option>
-                  <option value="1">Yes: no changes at all afterwards</option>
-                </select>
-              </label>
-              <p class="field-error" id="sign-error" role="alert" hidden></p>
-            </div>
+            </details>
+            <label class="option-line" id="certify-row"><span class="group-name">Certify the document</span>
+              <select id="sign-certify">
+                <option value="0">No</option>
+                <option value="2">Yes, allowing forms and signatures</option>
+                <option value="3">Yes, allowing forms, signatures and comments</option>
+                <option value="1">Yes, allowing no changes</option>
+              </select>
+            </label>
           </div>
-        </details>
-        <details class="group" id="others-group">
-          <summary>Signature fields for others</summary>
-          <div class="group-body">
-            <p class="hint">Empty boxes where other people sign later, with PDF Tool, Acrobat Reader, AutoFirma or another signing app.</p>
-            <ul class="others-list" id="others-list"></ul>
-            <div class="others-add">
-              <input id="others-name" placeholder="Who signs here, e.g. Client" aria-label="Name of the field" spellcheck="false" maxlength="60">
-              <button class="btn sm" type="button" id="others-add"><svg class="icon"><use href="#i-plus"/></svg>Add a field…</button>
+          <button class="option-line" type="button" id="sign-start"><span class="group-name">Digital signature</span><span class="group-value">No</span></button>
+          <details class="group more" id="more-group">
+            <summary><span class="group-name">More options</span><span class="group-value" id="more-value"></span></summary>
+            <div class="group-body">
+              <details class="group" id="protect-group">
+                <summary><span class="group-name">Password</span><span class="group-value" id="protect-value"></span></summary>
+                <div class="group-body">
+                  <label class="checkbox"><input type="checkbox" id="protect-on"> Require a password to open the PDF</label>
+                  <div class="protect-fields" id="protect-fields" hidden>
+                    <div class="row">
+                      <label class="field"><span>Password</span><input type="password" id="protect-password" autocomplete="new-password" spellcheck="false"></label>
+                      <label class="field"><span>Repeat the password</span><input type="password" id="protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+                    </div>
+                    <label class="checkbox"><input type="checkbox" id="protect-show"> Show the password</label>
+                    <p class="hint">Encrypted with AES-256. Keep the password safe: without it, no one can open the PDF, not even PDF Tool.</p>
+                  </div>
+                  <p class="sign-note" id="protect-note" hidden></p>
+                  <p class="field-error" id="protect-error" role="alert" hidden></p>
+                </div>
+              </details>
+              <details class="group" id="size-group">
+                <summary><span class="group-name">File size</span><span class="group-value" id="size-value"></span></summary>
+                <div class="group-body">
+                  <label class="checkbox"><input type="checkbox" id="size-on"> Keep the PDF under a maximum size</label>
+                  <div class="size-fields" id="size-fields" hidden>
+                    <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
+                    <p class="hint">PDF Tool makes it only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Its text stays text.</p>
+                  </div>
+                  <p class="sign-note" id="size-note" hidden></p>
+                  <p class="field-error" id="size-error" role="alert" hidden></p>
+                </div>
+              </details>
+              <details class="group" id="pn-group">
+                <summary><span class="group-name">Page numbers</span><span class="group-value" id="pn-value"></span></summary>
+                <div class="group-body">
+                  <label class="checkbox"><input type="checkbox" id="pn-on"> Add page numbers</label>
+                  <div class="row">
+                    <label class="field"><span>Format</span>
+                      <select id="pn-format">
+                        <option value="n">1</option>
+                        <option value="page-n">Page 1</option>
+                        <option value="n-of-total">1 / 10</option>
+                        <option value="page-n-of-total">Page 1 of 10</option>
+                      </select>
+                    </label>
+                    <label class="field"><span>Position</span>
+                      <select id="pn-pos">
+                        <option value="bottom-center">Bottom center</option>
+                        <option value="bottom-right">Bottom right</option>
+                        <option value="bottom-left">Bottom left</option>
+                        <option value="top-center">Top center</option>
+                        <option value="top-right">Top right</option>
+                        <option value="top-left">Top left</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="row">
+                    <label class="field"><span>Start at</span><input type="number" id="pn-start" value="1" min="0" max="99999"></label>
+                    <label class="field"><span>Text size</span><input type="number" id="pn-size" value="10" min="6" max="48"></label>
+                  </div>
+                </div>
+              </details>
+              <details class="group" id="meta-group">
+                <summary><span class="group-name">Document properties</span><span class="group-value" id="meta-value"></span></summary>
+                <div class="group-body">
+                  <label class="field"><span>Title</span><input id="meta-title" placeholder="Optional"></label>
+                  <label class="field"><span>Author</span><input id="meta-author" placeholder="Optional"></label>
+                </div>
+              </details>
+              <details class="group" id="others-group">
+                <summary><span class="group-name">Signature fields for others</span><span class="group-value" id="others-value"></span></summary>
+                <div class="group-body">
+                  <p class="hint">Empty boxes where other people sign later, with PDF Tool, Acrobat Reader, AutoFirma or another signing app.</p>
+                  <ul class="others-list" id="others-list"></ul>
+                  <div class="others-add">
+                    <input id="others-name" placeholder="Who signs here, e.g. Client" aria-label="Name of the field" spellcheck="false" maxlength="60">
+                    <button class="btn sm" type="button" id="others-add"><svg class="icon"><use href="#i-plus"/></svg>Add a field…</button>
+                  </div>
+                  <p class="field-error" id="others-error" role="alert" hidden></p>
+                </div>
+              </details>
             </div>
-            <p class="field-error" id="others-error" role="alert" hidden></p>
-          </div>
-        </details>
+          </details>
+        </div>
       </div>
-      <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="save-ok"><svg class="icon"><use href="#i-download"/></svg><span>Save</span></button></footer>
+      <p class="field-error dialog-error" id="sign-error" role="alert" hidden></p>
+      <footer><button class="btn ghost" type="button" id="sign-stop" hidden>Don’t sign</button><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="save-ok"><svg class="icon"><use href="#i-download"/></svg><span>Save</span></button></footer>
     </form>
   </dialog>
 
@@ -397,34 +428,36 @@
           <label class="radio"><input type="radio" name="split-out" value="zip" checked> One ZIP file</label>
           <label class="radio" data-needs-folder><input type="radio" name="split-out" value="folder"> Separate files in a folder…</label>
         </fieldset>
-        <details class="group" id="split-size-group">
-          <summary>File size</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="split-size-on"> Keep each PDF under a maximum size</label>
-            <div class="size-fields" id="split-size-fields" hidden>
-              <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="split-size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
-              <p class="hint">PDF Tool makes each one only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Their text stays text.</p>
-            </div>
-            <p class="sign-note" id="split-size-note" hidden></p>
-            <p class="field-error" id="split-size-error" role="alert" hidden></p>
-          </div>
-        </details>
-        <details class="group" id="split-protect-group">
-          <summary>Password</summary>
-          <div class="group-body">
-            <label class="checkbox"><input type="checkbox" id="split-protect-on"> Require a password to open the PDFs</label>
-            <div class="protect-fields" id="split-protect-fields" hidden>
-              <div class="row">
-                <label class="field"><span>Password</span><input type="password" id="split-protect-password" autocomplete="new-password" spellcheck="false"></label>
-                <label class="field"><span>Repeat the password</span><input type="password" id="split-protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+        <div class="options">
+          <details class="group" id="split-size-group">
+            <summary><span class="group-name">File size</span><span class="group-value" id="split-size-value"></span></summary>
+            <div class="group-body">
+              <label class="checkbox"><input type="checkbox" id="split-size-on"> Keep each PDF under a maximum size</label>
+              <div class="size-fields" id="split-size-fields" hidden>
+                <label class="field size-field"><span>Maximum size</span><span class="size-input"><input type="number" id="split-size-mb" min="0.1" max="100000" step="any" inputmode="decimal"> MB</span></label>
+                <p class="hint">PDF Tool makes each one only as small as needed, keeping the best quality that fits: first without losing anything, then by making its photos and scans lighter. Their text stays text.</p>
               </div>
-              <label class="checkbox"><input type="checkbox" id="split-protect-show"> Show the password</label>
-              <p class="hint">Each PDF is encrypted with AES-256. Keep the password safe: without it, no one can open them, not even PDF Tool.</p>
+              <p class="sign-note" id="split-size-note" hidden></p>
+              <p class="field-error" id="split-size-error" role="alert" hidden></p>
             </div>
-            <p class="sign-note" id="split-protect-note" hidden></p>
-            <p class="field-error" id="split-protect-error" role="alert" hidden></p>
-          </div>
-        </details>
+          </details>
+          <details class="group" id="split-protect-group">
+            <summary><span class="group-name">Password</span><span class="group-value" id="split-protect-value"></span></summary>
+            <div class="group-body">
+              <label class="checkbox"><input type="checkbox" id="split-protect-on"> Require a password to open the PDFs</label>
+              <div class="protect-fields" id="split-protect-fields" hidden>
+                <div class="row">
+                  <label class="field"><span>Password</span><input type="password" id="split-protect-password" autocomplete="new-password" spellcheck="false"></label>
+                  <label class="field"><span>Repeat the password</span><input type="password" id="split-protect-repeat" autocomplete="new-password" spellcheck="false"></label>
+                </div>
+                <label class="checkbox"><input type="checkbox" id="split-protect-show"> Show the password</label>
+                <p class="hint">Each PDF is encrypted with AES-256. Keep the password safe: without it, no one can open them, not even PDF Tool.</p>
+              </div>
+              <p class="sign-note" id="split-protect-note" hidden></p>
+              <p class="field-error" id="split-protect-error" role="alert" hidden></p>
+            </div>
+          </details>
+        </div>
       </div>
       <footer><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="split-ok"><svg class="icon"><use href="#i-scissors"/></svg>Split</button></footer>
     </form>

@@ -265,9 +265,6 @@ themeSelect.addEventListener('change', () => {
   }
 });
 
-// A closed group of options in a dialog says when its option is on (styles.css).
-document.documentElement.style.setProperty('--state-on', JSON.stringify(t('On')));
-
 // ---- Keeping the chrome in sync ----
 
 let fileListKey = '';

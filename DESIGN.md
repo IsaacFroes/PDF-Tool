@@ -216,11 +216,11 @@ A neutral paper-and-ink base with one amber action colour, one selection blue, a
 - **Page Number** (750, 15px, tabular): the number under each page; it is the most important figure on a card.
 - **Body** (400, 14px/1.45): controls, buttons (600) and file names (600).
 - **Body Small** (12.5–13px): hints, field labels (600), file-row details, the contents list.
-- **Label Caps** (700, 11.5–12.5px, 78% width, uppercase, 0.06–0.07em): divider tabs, the PDF/JPG/DOCX tabs, sidebar section heads, menu group labels and the "On" chip on a closed dialog group.
+- **Label Caps** (700, 11.5–12.5px, 78% width, uppercase, 0.06–0.07em): divider tabs, the PDF/JPG/DOCX tabs, sidebar section heads and menu group labels.
 - **Status** (12px, tabular): the status bar.
 
 ### Named Rules
-**The Condensed Caps Rule.** Condensed caps are for labels printed on tabs and dividers: tab names, section heads, menu group labels, state chips. They are never used for body text, buttons or sentences.
+**The Condensed Caps Rule.** Condensed caps are for labels printed on tabs and dividers: tab names, section heads, menu group labels. They are never used for body text, buttons or sentences.
 
 **The Tabular Figures Rule.** Page numbers, counts, sizes and totals use tabular figures, so columns of numbers don't jitter as they change.
 
@@ -298,9 +298,13 @@ Plain and solid, with one loud exception.
 The ink bar is the navigation. It holds the brand and logo at the left, file actions (Add files, Blank page), undo/redo, output actions (Split, To images, the shortcuts key, Sign) and Save at the far right, with hairline dividers between groups. Below 1180px the bar buttons show icons only. Below 560px the name, Blank page and the shortcuts key leave the bar; Blank page stays in the context menu (Add blank page, Insert blank page after).
 
 ### Dialogs, menus and toasts
-- **Dialog:** Surface, 12px radius, large shadow, 540px wide (440px small), title at 18px 700, rises in over 160ms. Options sit in bordered groups with a drawn chevron. A closed group whose main option is on shows an "On" chip in Label Caps on a soft-blue tint.
+- **Dialog:** Surface, 12px radius, large shadow, 540px wide (440px small), title at 18px 700, rises in over 160ms. What every use needs comes first, as plain fields; everything else is an option row.
+- **Option rows:** a flat list on hairline rules, 39px a row: a drawn chevron, the name in 600, and at the far right what it's set to ("No", "Up to 10 MB", "Name, Date, Time"). The value is Text Muted at its default and Text 600 once it changes what is saved. A row opens in place, its content indented under the name; rows start closed. A choice with nothing more to set is a borderless list in the row itself. No boxes around rows, and no boxes inside them.
+- **One dialog, two jobs:** saving lists its options directly. Signing puts the certificate and the stamp first, then the signature's rows, and gathers the rest in one "More options" row that names what is set in it.
 - **Context menu:** Surface, 8px radius, medium shadow, an optional Label Caps group label, 16px icons, shortcuts right-aligned in Text Muted.
 - **Toast:** the ink bar's colours in light mode and light paper (`#f1f0ec`, ink text) in dark mode, so it always contrasts with the desk. 8px radius, slides in over 200ms. Errors are Danger with white text.
+
+**The Spoken Row Rule.** Nothing is hidden without saying so: a closed row always shows its current value, so nobody opens it just to check. An error opens the row it belongs to and focuses the control to change.
 
 ### Form fields
 - **Field** (preview only): a 10% tint of light-mode Selection Blue over the page, 20% on hover, with no border, so the page shows through as it will be saved. The focused field turns white with ink text and a 2px Selection Blue outline. These colours are fixed, because the page under them is white in both modes.

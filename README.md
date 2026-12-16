@@ -80,7 +80,7 @@ the same as on Windows except digital signatures, which need Windows.
 | **Maximum file size** | For upload forms with a size limit: in the **Save PDF** dialog, open **File size**, tick **Keep the PDF under a maximum size** and type it in MB (Split has the same option, for each file). PDF Tool makes the PDF only as small as needed, with the best quality that fits: first without losing anything, then by making its photos and scans lighter (text stays text). If that's still not enough, it offers to turn the pages into images. 1 MB counts as 1,000,000 bytes, so the file fits however the site counts. |
 | **Passwords** | In the **Save PDF** dialog, open **Password**, tick **Require a password to open the PDF** and type the password twice. The PDF is encrypted with AES-256 (Split has the same option). A password-protected PDF asks for its password when you open it; what you save from it gets the same password (extracted pages too), unless you untick the box to remove it or type another one. |
 | **Fill in forms** | Double-click a page of a PDF with fillable fields (or click **Fill in** in the message that appears) and type in its fields, tick its boxes or choose from its lists. Z makes the page larger. What you fill in shows on the page, can be undone, and stays editable in the saved PDF. A place left for a signature says **Sign here**: click it to sign there. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**, or click **Sign here** on it in the preview. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; open **What the stamp shows** to tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**, or click **Sign here** on it in the preview. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. The password, file size, page numbers and the rest are under **More options**; **Don't sign** goes back to saving without a signature. |
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
@@ -141,7 +141,8 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
   check. With a timestamp and long-term validation they are PAdES B-LTA.
-- **Trusted timestamp** (on by default): a timestamp server certifies, with
+- **Trusted timestamp** (on by default, under **Timestamp and long-term
+  validation**): a timestamp server certifies, with
   its own clock, when you signed (PAdES B-T), so the time doesn't depend on
   your computer's. It needs internet, and the server receives only a
   fingerprint of the signature, never the document. The default is Sectigo's
@@ -175,8 +176,8 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   document**): it then states which changes are allowed afterwards (filling in
   forms and signing; also comments; or none). Readers such as Acrobat show a
   certified document with a blue bar, and flag any change it doesn't allow.
-- **Handwritten signature or logo:** tick **Handwritten signature or logo** and
-  choose an image (a scan or photo of your signature on white paper, whose
+- **Handwritten signature or logo:** open **What the stamp shows**, tick
+  **Handwritten signature or logo** and choose an image (a scan or photo of your signature on white paper, whose
   background is made transparent, or a logo), or click **Draw…** to sign with
   the mouse, a pen or a finger. It's kept in this browser for next time. The
   stamp's text can be in any language (Cyrillic, Greek, Chinese…): lines the

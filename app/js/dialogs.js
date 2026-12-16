@@ -53,6 +53,19 @@ function reportError(what, err) {
   toast(`${what}: ${err?.message ?? err}`, { type: 'error' });
 }
 
+// ---- Rows of options in the Save and Split dialogs ----
+
+/** What a row of options is set to, shown beside its name; set: it changes what is saved. */
+function showValue(el, text, set) {
+  el.textContent = text;
+  el.classList.toggle('set', Boolean(set));
+}
+
+/** Open the row of options an element is in, and the one that row is in. */
+function reveal(el) {
+  for (let row = el.closest('details'); row; row = row.parentElement.closest('details')) row.open = true;
+}
+
 // ---- Save PDF ----
 
 const saveDlg = $('#dlg-save');
@@ -74,6 +87,7 @@ export function openSaveDialog({ sign = false, place = null } = {}) {
   $('#pn-start').value = p.pnStart;
   $('#pn-size').value = p.pnSize;
   setScopeControls('save');
+  for (const row of saveDlg.querySelectorAll('details')) row.open = false;
   saveProtect.reset(inheritedPassword(pagesToSave()));
   saveSize.reset();
   openSignOptions(sign);
@@ -324,11 +338,11 @@ function protectedSource(pages) {
  */
 function passwordControls(prefix) {
   const els = {
-    group: $(`#${prefix}-group`),
     on: $(`#${prefix}-on`),
     fields: $(`#${prefix}-fields`),
     password: $(`#${prefix}-password`),
     repeat: $(`#${prefix}-repeat`),
+    value: $(`#${prefix}-value`),
     show: $(`#${prefix}-show`),
     note: $(`#${prefix}-note`),
     error: $(`#${prefix}-error`),
@@ -337,19 +351,20 @@ function passwordControls(prefix) {
     els.error.hidden = !message;
     els.error.textContent = message ?? '';
     if (message) {
-      els.group.open = true;
+      reveal(els.on);
       els.error.scrollIntoView({ block: 'nearest' });
     }
   };
   const sync = () => {
     els.fields.hidden = !els.on.checked;
     for (const input of [els.password, els.repeat]) input.type = els.show.checked ? 'text' : 'password';
+    showValue(els.value, els.on.checked ? t('Yes') : t('No'), els.on.checked);
   };
   els.on.addEventListener('change', () => {
     showError(null);
     sync();
     if (els.on.checked) {
-      els.group.open = true;
+      reveal(els.on);
       (els.password.value ? els.repeat : els.password).focus();
     }
   });
@@ -363,7 +378,7 @@ function passwordControls(prefix) {
       els.password.value = password ?? '';
       els.repeat.value = password ?? '';
       els.show.checked = false;
-      els.group.open = password !== null;
+      if (password === '') reveal(els.on); // one to type: it isn't known
       showError(null);
       sync();
     },
@@ -432,7 +447,7 @@ const SIZE_DEFAULTS = { on: false, mb: 10 };
  */
 function sizeControls(prefix) {
   const els = {
-    group: $(`#${prefix}-group`),
+    value: $(`#${prefix}-value`),
     on: $(`#${prefix}-on`),
     fields: $(`#${prefix}-fields`),
     mb: $(`#${prefix}-mb`),
@@ -442,30 +457,35 @@ function sizeControls(prefix) {
     els.error.hidden = !message;
     els.error.textContent = message ?? '';
     if (message) {
-      els.group.open = true;
+      reveal(els.on);
       els.error.scrollIntoView({ block: 'nearest' });
     }
   };
+  const label = (mb) => `${formatNumber(mb, { maximumFractionDigits: 2 })} MB`;
   const sync = () => {
     els.fields.hidden = !els.on.checked;
+    const mb = Number(els.mb.value);
+    showValue(els.value, !els.on.checked ? t('No limit') : mb > 0 ? t('Up to {size}', { size: label(mb) }) : t('Yes'), els.on.checked);
   };
   els.on.addEventListener('change', () => {
     showError(null);
     sync();
     if (els.on.checked) {
-      els.group.open = true;
+      reveal(els.on);
       els.mb.focus();
       els.mb.select();
     }
   });
-  els.mb.addEventListener('input', () => showError(null));
+  els.mb.addEventListener('input', () => {
+    showError(null);
+    sync();
+  });
 
   return {
     reset() {
       const p = prefs.get('size', SIZE_DEFAULTS);
       els.on.checked = p.on;
       els.mb.value = p.mb;
-      els.group.open = p.on;
       showError(null);
       sync();
     },
@@ -482,7 +502,7 @@ function sizeControls(prefix) {
         return undefined;
       }
       prefs.set('size', { on: true, mb });
-      return { bytes: Math.floor(mb * 1e6), label: `${formatNumber(mb, { maximumFractionDigits: 2 })} MB` };
+      return { bytes: Math.floor(mb * 1e6), label: label(mb) };
     },
   };
 }
@@ -568,8 +588,13 @@ function sizeErrorMessage(err, max) {
 const SIGN_DEFAULTS = { cert: '', reason: '', location: '', show: STAMP_DEFAULTS, place: null, tsaOn: true, tsa: DEFAULT_TSA, ltv: true, stampLang: '' };
 const signEls = {
   on: $('#sign-on'),
-  group: $('#sign-group'),
+  title: $('#save-title'),
   options: $('#sign-options'),
+  rows: $('#sign-rows'),
+  start: $('#sign-start'),
+  stop: $('#sign-stop'),
+  more: $('#more-group'),
+  cardHint: $('#sign-card-hint'),
   list: $('#cert-list'),
   file: $('#cert-file'),
   pfx: $('#pfx-file'),
@@ -580,6 +605,7 @@ const signEls = {
   preview: $('#stamp-preview'),
   placeOpen: $('#place-open'),
   tsaOn: $('#tsa-on'),
+  tsaFields: $('#tsa-fields'),
   tsa: $('#tsa-url'),
   ltv: $('#ltv-on'),
   certifyRow: $('#certify-row'),
@@ -607,7 +633,6 @@ function openSignOptions(sign) {
   const p = prefs.get('sign', SIGN_DEFAULTS);
   const show = { ...STAMP_DEFAULTS, ...p.show };
   signEls.on.checked = sign;
-  signEls.group.open = sign;
   for (const box of signEls.show) box.checked = Boolean(show[box.value]);
   signEls.reason.value = p.reason;
   signEls.location.value = p.location;
@@ -625,11 +650,17 @@ function openSignOptions(sign) {
 
 function syncSignControls() {
   const on = signEls.on.checked;
-  signEls.options.hidden = !on;
+  // To sign, the certificate and the stamp come first, and the other options wait
+  // under "More options"; otherwise those are listed right away.
+  signEls.title.textContent = on ? t('Sign PDF') : t('Save PDF');
+  signEls.options.hidden = signEls.rows.hidden = signEls.stop.hidden = !on;
+  signEls.start.hidden = on;
+  signEls.more.classList.toggle('listed', !on);
+  if (!on) signEls.more.open = true;
   signEls.ok.querySelector('use').setAttribute('href', on ? '#i-pen' : '#i-download');
   signEls.ok.querySelector('span').textContent = on ? t('Sign and save') : t('Save');
   signEls.file.hidden = chosenCertificate() !== 'file';
-  signEls.tsa.disabled = !signEls.tsaOn.checked;
+  signEls.tsaFields.hidden = !signEls.tsaOn.checked;
   if (on) {
     updateSignNote();
     updateFieldChoice();
@@ -637,7 +668,33 @@ function syncSignControls() {
     updateCertifyChoice();
     updateStampPreview();
   }
+  updateOptionValues();
   if (on && certs.status === 'idle') loadCertificates();
+}
+
+const optionText = (select) => select.selectedOptions[0]?.textContent ?? '';
+
+/** Say beside each row of options what it's set to, so none has to be opened to find out. */
+function updateOptionValues() {
+  const numbers = $('#pn-on').checked;
+  showValue($('#pn-value'), numbers ? `${optionText($('#pn-format'))} · ${optionText($('#pn-pos'))}` : t('No'), numbers);
+  const properties = [$('#meta-title').value.trim(), $('#meta-author').value.trim()].filter(Boolean).join(' · ');
+  showValue($('#meta-value'), properties || t('Blank'), properties);
+  showValue(othersEls.value, others.length ? tn(others.length, '{n} field', '{n} fields') : t('No'), others.length);
+  if (!signEls.on.checked) return;
+
+  const onStamp = signEls.show.filter((box) => box.checked && !box.disabled && !(box.value === 'reason' && !signEls.reason.value.trim()) && !(box.value === 'location' && !signEls.location.value.trim()));
+  // Its heading goes without saying, unless it's all there is.
+  const shown = onStamp.length > 1 ? onStamp.filter((box) => box.value !== 'heading') : onStamp;
+  showValue($('#stamp-value'), shown.map((box) => box.parentElement.textContent.trim()).join(', ') || t('Nothing'));
+  const why = [signEls.reason.value.trim(), signEls.location.value.trim()].filter(Boolean).join(' · ');
+  showValue($('#why-value'), why || t('Blank'), why);
+  const [tsa, ltv] = [signEls.tsaOn.checked, signEls.ltv.checked];
+  showValue($('#tsa-value'), tsa && ltv ? t('Yes') : tsa ? t('Only the timestamp') : ltv ? t('Only the validation') : t('No'));
+  signEls.certify.classList.toggle('set', signEls.certify.value !== '0');
+  const set = [...signEls.more.querySelectorAll(':scope .group .group-value.set')].map((el) => el.previousElementSibling.textContent);
+  const names = set.slice(0, 2).join(', ') + (set.length > 2 ? ` +${set.length - 2}` : '');
+  showValue($('#more-value'), names || t('Password, file size, page numbers…'), set.length);
 }
 
 const chosenCertificate = () => signEls.list.querySelector('input[name="sign-cert"]:checked')?.value ?? null;
@@ -809,7 +866,7 @@ function updateStampPreview() {
   const field = chosenField();
   const where = field ? { ...field, index: field.page, how: 'field' } : resolvePlacement(pages);
   signEls.preview.disabled = Boolean(field);
-  signEls.placeOpen.hidden = Boolean(field);
+  signEls.placeOpen.hidden = signEls.summary.hidden = Boolean(field); // a field says where by itself
   const image = chosenImage();
   const layout = stampLayout(previewItems(), where.w, where.h, image);
   const room = [(signEls.preview.clientWidth || 220) - 18, (signEls.preview.clientHeight || 96) - 18];
@@ -832,7 +889,6 @@ function updateStampPreview() {
 function showSignError(message) {
   signEls.error.hidden = !message;
   signEls.error.textContent = message ?? '';
-  if (message) signEls.error.scrollIntoView({ block: 'nearest' });
 }
 
 async function loadCertificates() {
@@ -862,7 +918,7 @@ function sortCertificates(list) {
     a.name.localeCompare(b.name));
 }
 
-const BADGES = { dnie: 'DNIe', card: 'Card', software: 'This PC' };
+const BADGES = { dnie: 'DNIe', card: 'Card' };
 
 function describeCertificate(c) {
   const now = Date.now();
@@ -879,6 +935,7 @@ function describeCertificate(c) {
 function renderCertificates() {
   const box = signEls.list;
   box.replaceChildren();
+  signEls.cardHint.hidden = certs.status !== 'ready' || certs.list.some(isCardSigner);
   if (certs.status === 'loading' || certs.status === 'unsupported' || certs.status === 'error') {
     const note = document.createElement('div');
     note.className = `cert-status${certs.status === 'loading' ? '' : ' error'}`;
@@ -903,7 +960,7 @@ function renderCertificates() {
 
   const choices = [
     ...certs.list.map((c) => ({ value: c.id, name: c.name, badge: BADGES[c.kind] && t(BADGES[c.kind]), dnie: c.kind === 'dnie', detail: describeCertificate(c), disabled: !isCurrent(c) })),
-    { value: 'file', name: t('Certificate file (.pfx or .p12)'), detail: t('A certificate saved as a file, such as a backup copy of yours.') },
+    { value: 'file', name: t('Certificate file (.pfx or .p12)'), detail: '' },
   ];
   for (const choice of choices) {
     const label = document.createElement('label');
@@ -915,6 +972,7 @@ function renderCertificates() {
     input.checked = choice.value === pick;
     label.querySelector('.cert-name').textContent = choice.name;
     label.querySelector('.cert-detail').textContent = choice.detail;
+    label.querySelector('.cert-detail').hidden = !choice.detail;
     label.title = choice.name;
     if (choice.badge) {
       const badge = document.createElement('span');
@@ -934,7 +992,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   if (certs.status === 'unsupported') return failSigning(certs.message);
   const choice = chosenCertificate();
   if (!choice) return failSigning(t('Choose the certificate to sign with.'));
-  if (!previewItems().length && !chosenImage()) return failSigning(t('Choose at least one thing for the stamp to show.'));
+  if (!previewItems().length && !chosenImage()) return failSigning(t('Choose at least one thing for the stamp to show.'), signEls.show[0]);
   const certify = signEls.certifyRow.hidden ? 0 : Number(signEls.certify.value) || 0;
   if (certify === 1 && fields.length) {
     return failSigning(t('A certification that allows no changes leaves no room for the signature fields you added for others. Choose another kind of certification, or remove the fields.'));
@@ -963,7 +1021,7 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   if (Date.now() < Date.parse(signer.notBefore)) return failSigning(t('This certificate isn’t valid until {date}.', { date: formatDay(signer.notBefore) }));
 
   const tsa = signEls.tsa.value.trim();
-  if (signEls.tsaOn.checked && !/^https?:\/\/\S+$/i.test(tsa)) return failSigning(t('Enter the address of the timestamp server, such as http://… or https://…'));
+  if (signEls.tsaOn.checked && !/^https?:\/\/\S+$/i.test(tsa)) return failSigning(t('Enter the address of the timestamp server, such as http://… or https://…'), signEls.tsa);
 
   // Has the certificate been revoked? Its issuer says, online.
   let verdict;
@@ -1027,17 +1085,30 @@ async function whileChecking(work) {
   }
 }
 
-function failSigning(message) {
-  signEls.group.open = true;
+/** Say why it can't be signed; el: what to change, shown and focused. */
+function failSigning(message, el = null) {
   showSignError(message);
+  if (el) {
+    reveal(el);
+    el.focus();
+  }
   return null;
 }
 
 signEls.on.addEventListener('change', () => {
-  if (signEls.on.checked) signEls.group.open = true;
+  if (signEls.on.checked) signEls.more.open = false;
   showSignError(null);
   syncSignControls();
 });
+function setSigning(on) {
+  signEls.on.checked = on;
+  signEls.on.dispatchEvent(new Event('change'));
+  // The button clicked is gone: go on from what replaces it.
+  if (on) saveDlg.querySelector('.dialog-body').scrollTo(0, 0);
+  (on ? $('#sign-refresh') : signEls.start).focus({ preventScroll: true });
+}
+signEls.start.addEventListener('click', () => setSigning(true));
+signEls.stop.addEventListener('click', () => setSigning(false));
 // The pages being saved, page numbers and properties decide whether the
 // signatures already in a PDF can be kept; the stamp's details change its preview.
 saveForm.addEventListener('input', (e) => {
@@ -1046,6 +1117,7 @@ saveForm.addEventListener('input', (e) => {
   if (e.target.name === 'stamp-show') prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), show: stampShow() });
   if (e.target === signEls.stampLang) prefs.set('sign', { ...prefs.get('sign', SIGN_DEFAULTS), stampLang: signEls.stampLang.value });
   if (signEls.on.checked && e.target.name !== 'sign-cert') syncSignControls();
+  else updateOptionValues();
 });
 signEls.list.addEventListener('change', () => {
   chosen = chosenCertificate();
@@ -1320,11 +1392,11 @@ function fieldSvg(w, h, name) {
 // ---- Signature fields for others (part of the Save dialog) ----
 
 const othersEls = {
-  group: $('#others-group'),
   list: $('#others-list'),
   name: $('#others-name'),
   add: $('#others-add'),
   error: $('#others-error'),
+  value: $('#others-value'),
 };
 let others = []; // [{ id, name, pageId, w, h, fx, fy }] added in this session
 let othersCount = 0;
@@ -1356,16 +1428,14 @@ function renderOthers() {
     }),
   );
   othersEls.list.hidden = !others.length;
-  othersEls.group.querySelector('summary').textContent = others.length
-    ? t('Signature fields for others ({n})', { n: others.length })
-    : t('Signature fields for others');
+  updateOptionValues();
 }
 
 function showOthersError(message) {
   othersEls.error.hidden = !message;
   othersEls.error.textContent = message ?? '';
   if (message) {
-    othersEls.group.open = true;
+    reveal(othersEls.name);
     othersEls.error.scrollIntoView({ block: 'nearest' });
   }
 }
