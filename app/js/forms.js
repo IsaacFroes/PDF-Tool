@@ -107,7 +107,7 @@ async function readFields(source, index) {
       a.fieldType === 'Tx' ? 'text' :
       a.fieldType === 'Ch' ? (a.combo ? 'choice' : 'list') :
       a.checkBox ? 'check' : a.radioButton ? 'radio' : null;
-    if (!kind || (kind !== 'signature' && a.readOnly) || (kind === 'signature' && a.fieldValue)) continue;
+    if (!kind || (kind !== 'signature' && a.readOnly) || (kind === 'signature' && isSigned(source, a))) continue;
     const on = kind === 'check' ? a.exportValue : kind === 'radio' ? a.buttonValue : null;
     const values = [a.fieldValue].flat().filter((v) => typeof v === 'string');
     fields.push({
@@ -134,6 +134,12 @@ async function readFields(source, index) {
     });
   }
   return fields;
+}
+
+/** Whether someone has signed in a signature field. pdf.js doesn't say: its value there is always null. */
+function isSigned(source, annotation) {
+  const dict = source.lib?.context.lookup(refOf(annotation.id));
+  return dict instanceof PDFDict && inherited(dict, 'V') instanceof PDFDict;
 }
 
 /** What identifies a widget's field: the field itself, as names can be repeated. */
