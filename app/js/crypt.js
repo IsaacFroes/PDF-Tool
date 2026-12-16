@@ -11,7 +11,7 @@
 // a protected PDF later, such as a signature, is encrypted with its own key:
 // Crypt.encryptObject().
 //
-// The PDF's text is decrypted only in this browser tab; nothing leaves the computer.
+// The PDF's text is decrypted only in this window; nothing leaves the computer.
 
 import {
   PDFDocument, PDFParser, PDFObjectStreamParser, PDFXRefStreamParser, PDFHeader, PDFDict, PDFArray, PDFStream, PDFRawStream,

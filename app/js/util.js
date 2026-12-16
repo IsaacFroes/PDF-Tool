@@ -1,4 +1,5 @@
 import { t, tn } from './i18n.js';
+import { savesFiles, chooseFile, chooseFolder } from './desktop.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -92,36 +93,45 @@ export const supportsFolderPicker = typeof window.showDirectoryPicker === 'funct
 
 /**
  * Ask where to save a single file. Must be called directly from a user gesture.
- * Resolves to a file handle, or null when the browser can't show a picker (the
- * caller then falls back to a normal download). Rejects with AbortError if the
+ * Resolves to { name, write(blob) }, or null in a browser that can't show a picker
+ * (the caller then falls back to a normal download). Rejects with AbortError if the
  * person cancels.
  */
 export async function pickSaveLocation(suggestedName, description, mime, ext) {
   if (!supportsSavePicker) return null;
+  if (savesFiles) return chooseFile(suggestedName, description, ext);
   try {
-    return await window.showSaveFilePicker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
+    const handle = await window.showSaveFilePicker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
+    return { name: handle.name, write: (blob) => writeToHandle(handle, blob) };
   } catch (err) {
     if (err.name === 'AbortError') throw err;
     return null;
   }
 }
 
-/** Ask for a folder to write several files into. Must be called from a user gesture. */
-export function pickFolder() {
-  return window.showDirectoryPicker({ mode: 'readwrite', id: 'pdftool-output' });
+/**
+ * Ask for a folder to write several files into. Must be called from a user gesture.
+ * Resolves to { name, write(blob, fileName) }, which doesn't overwrite anything.
+ */
+export async function pickFolder() {
+  if (savesFiles) return chooseFolder();
+  const dir = await window.showDirectoryPicker({ mode: 'readwrite', id: 'pdftool-output' });
+  return {
+    name: dir.name,
+    write: async (blob, fileName) => writeToHandle(await dir.getFileHandle(await freeName(dir, fileName), { create: true }), blob),
+  };
 }
 
-export async function writeToHandle(handle, blob) {
+async function writeToHandle(handle, blob) {
   const writable = await handle.createWritable();
   await writable.write(blob);
   await writable.close();
 }
 
-/** Write files into a folder handle without overwriting anything already there. */
+/** Write files into a folder (from pickFolder) without overwriting anything already there. */
 export async function writeFilesToFolder(dir, files, onProgress) {
   for (let i = 0; i < files.length; i++) {
-    const name = await freeName(dir, files[i].name);
-    await writeToHandle(await dir.getFileHandle(name, { create: true }), files[i].blob);
+    await dir.write(files[i].blob, files[i].name);
     onProgress?.((i + 1) / files.length);
   }
 }

@@ -1,0 +1,79 @@
+# Builds the macOS and Linux versions and checks that each one starts and opens files.
+# Started by hand (Actions > macOS and Linux packages > Run workflow). It publishes nothing:
+# the packages and a picture of each window are kept with the run for a week.
+name: macOS and Linux packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash packaging/build-unix.sh
+      - name: Install the .deb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/PDF-Tool-*-linux-x64.deb xvfb
+          desktop-file-validate /usr/share/applications/pdf-tool.desktop || true
+      - name: Check that it starts and opens files
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          xvfb-run -a "$RUNNER_TEMP/venv/bin/python" packaging/check.py /usr/bin/pdf-tool linux.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux
+          path: |
+            dist/
+            linux.png
+          retention-days: 7
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash packaging/build-unix.sh
+      - name: Check that it starts and opens files
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -xk dist/PDF-Tool-*-mac-arm64.zip "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/venv/bin/python" packaging/check.py "$RUNNER_TEMP/unpacked/PDF Tool/PDF Tool.app/Contents/MacOS/PDF Tool" mac-arm64.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos
+          path: |
+            dist/
+            mac-arm64.png
+          retention-days: 7
+
+  macos-intel:
+    needs: macos
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: packages
+      - name: Check that it starts and opens files
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -xk packages/dist/PDF-Tool-*-mac-x64.zip "$RUNNER_TEMP/unpacked"
+          "$RUNNER_TEMP/venv/bin/python" packaging/check.py "$RUNNER_TEMP/unpacked/PDF Tool/PDF Tool.app/Contents/MacOS/PDF Tool" mac-x64.png
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos-intel
+          path: mac-x64.png
+          retention-days: 7

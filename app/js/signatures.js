@@ -3,7 +3,8 @@
 
 import { readSignatures, checkTrust } from './verify.js';
 import { t, tn, locale, formatDay, formatDateTime } from './i18n.js';
-import { $, downloadBlob, escapeHtml, stripExt } from './util.js';
+import { $, downloadBlob, escapeHtml, pickSaveLocation, stripExt } from './util.js';
+import { toast } from './ui.js';
 
 const els = {
   dlg: $('#dlg-signatures'),
@@ -122,9 +123,16 @@ function render(li, item, trust, n, fileName, bytes) {
     ${notes.length ? `<ul class="sig-notes">${notes.map(([kind, text]) => `<li class="${kind}">${escapeHtml(text)}</li>`).join('')}</ul>` : ''}
     <dl class="sig-facts">${facts.join('')}</dl>
     ${!item.whole && item.end ? `<button type="button" class="btn sm sig-version">${escapeHtml(t('Save the version it signed'))}</button>` : ''}`;
-  li.querySelector('.sig-version')?.addEventListener('click', () => {
+  li.querySelector('.sig-version')?.addEventListener('click', async () => {
     const name = t('{name} (as signed {n}).pdf', { name: stripExt(fileName), n: n + 1 });
-    downloadBlob(new Blob([bytes.subarray(0, item.end)], { type: 'application/pdf' }), name);
+    const blob = new Blob([bytes.subarray(0, item.end)], { type: 'application/pdf' });
+    try {
+      const place = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
+      if (place) await place.write(blob);
+      else downloadBlob(blob, name);
+    } catch (err) {
+      if (err.name !== 'AbortError') toast(err.message, { type: 'error' });
+    }
   });
 }
 

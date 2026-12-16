@@ -311,7 +311,7 @@ The ink bar is the navigation. It holds the brand and logo at the left, file act
 - **Place to sign:** the same tint with a 1.5px Selection Blue inset line and "Sign here" in 13px 600; solid blue with white text on hover.
 
 ### App icon and installer
-- **App icon** (`app/favicon.svg`): an ink tile holding a paper page with three text lines and two divider tabs, amber and blue. This SVG is the source: `packaging/pdftool.ico` (16–256px) and `packaging/logo.png` (256px) are rendered from it with transparent backgrounds. Re-render them rather than editing the rasters.
+- **App icon** (`app/favicon.svg`): an ink tile holding a paper page with three text lines and two divider tabs, amber and blue. This SVG is the source: `packaging/pdftool.ico` (16–256px), `pdftool.icns` (macOS, with its margin), `icon.png` (512px, Linux) and `logo.png` (256px) are rendered from it with transparent backgrounds. Re-render them rather than editing the rasters.
 - **Windows installer:** a 92px ink header with the logo, the name in Bar Text and the version line in Bar Text Muted, over a 1px Ink Bar Line rule. The main button is flat Ready Amber with ink text. When Windows paints the window dark, the header uses `ink-bar-dark`. In High Contrast every colour returns to the system's.
 
 ## Do's and Don'ts

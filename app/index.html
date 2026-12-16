@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PDF Tool</title>
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.svg?v=2" type="image/svg+xml">
   <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/styles.css">
   <script defer src="vendor/jszip.min.js"></script>
@@ -520,7 +520,7 @@
       <header><h2>Draw your signature</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
       <div class="dialog-body">
         <canvas class="draw-pad" id="draw-pad" width="1200" height="400"></canvas>
-        <p class="hint">Sign with the mouse, a pen or your finger. PDF Tool keeps it in this browser for your next signatures.</p>
+        <p class="hint">Sign with the mouse, a pen or your finger. PDF Tool keeps it on this computer for your next signatures.</p>
       </div>
       <footer><button class="btn ghost" type="button" id="draw-clear">Start again</button><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok">Use this signature</button></footer>
     </form>

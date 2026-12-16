@@ -9,7 +9,7 @@ import { openSaveDialog, openSplitDialog, openImagesDialog, openPreview, openHel
 import { DEFAULT_IMAGE_LAYOUT } from './geometry.js';
 import { openSignatures } from './signatures.js';
 import './guard.js';
-import './lifeline.js';
+import { openedFiles, setWindowLook } from './desktop.js';
 
 const grid = $('#grid');
 const workspace = $('#workspace');
@@ -253,6 +253,7 @@ languageSelect.addEventListener('change', async () => {
 const THEME_KEY = 'pdftool.theme';
 const themeSelect = $('#theme-select');
 themeSelect.value = document.documentElement.dataset.theme ?? 'auto';
+setWindowLook(themeSelect.value);
 themeSelect.addEventListener('change', () => {
   const value = themeSelect.value;
   if (value === 'auto') delete document.documentElement.dataset.theme;
@@ -263,6 +264,7 @@ themeSelect.addEventListener('change', () => {
   } catch {
     /* storage unavailable: the choice lasts until PDF Tool closes */
   }
+  setWindowLook(value);
 });
 
 // ---- Keeping the chrome in sync ----
@@ -494,3 +496,4 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 notify();
+openedFiles((err) => toast(err.message, { type: 'error' })).then((files) => addFiles(files, state.pages.length));

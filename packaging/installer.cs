@@ -7,7 +7,7 @@
 //    removes it again (from Settings > Apps, or by running it).
 //
 // Command line:
-//   Setup.exe      [/quiet] [/dir=<folder>] [/nodesktop]
+//   Setup.exe      [/quiet] [/dir=<folder>] [/nodesktop] [/nomenu]
 //   Uninstall.exe  [/quiet]
 //
 // Versions before 1.7.2 could end up in a folder only administrators can change,
@@ -40,6 +40,7 @@ static class Setup
 {
     public const string AppName = "PDF Tool";
     public const string ExeName = "PDF Tool.exe";
+    public const string HelperName = @"resources\PDF Tool Helper.exe";
     const string UninstallerName = "Uninstall.exe";
     const string ManifestName = "install-manifest.txt";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFTool";
@@ -67,13 +68,14 @@ static class Setup
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        bool quiet = false, desktop = true, offscreen = false;
+        bool quiet = false, desktop = true, menu = WantsMenu(), offscreen = false;
         string dir = null, screenshot = null, removeOld = null;
         foreach (string arg in args)
         {
             string a = arg.ToLowerInvariant();
             if (a == "/quiet" || a == "/silent" || a == "/s" || a == "--quiet") quiet = true;
             else if (a == "/nodesktop") desktop = false;
+            else if (a == "/nomenu") menu = false;
             else if (a.StartsWith("/dir=")) dir = arg.Substring(5).Trim('"');
             else if (a.StartsWith("/removeold=")) removeOld = arg.Substring(11).Trim('"'); // run as administrator by RemoveOldCopy
             else if (a.StartsWith("/screenshot=")) screenshot = arg.Substring(12).Trim('"'); // used by build checks
@@ -94,10 +96,10 @@ static class Setup
             if (quiet)
             {
                 bool removed;
-                Install(target, desktop, null, oldCopy, out removed);
+                Install(target, desktop, menu, null, oldCopy, out removed);
                 return 0;
             }
-            using (var form = new SetupForm(target, oldCopy))
+            using (var form = new SetupForm(target, menu, oldCopy))
             {
                 if (screenshot != null)
                 {
@@ -118,9 +120,10 @@ static class Setup
 
     // ---- Install ----
 
-    /// Install into dir. oldCopy: a copy elsewhere to remove afterwards (see the top of
-    /// this file), or null; oldRemoved says whether it's gone.
-    public static void Install(string dir, bool desktopShortcut, Action<int, string> progress, string oldCopy, out bool oldRemoved)
+    /// Install into dir. fileMenu: add PDF Tool to the right-click menu of files. oldCopy: a
+    /// copy elsewhere to remove afterwards (see the top of this file), or null; oldRemoved
+    /// says whether it's gone.
+    public static void Install(string dir, bool desktopShortcut, bool fileMenu, Action<int, string> progress, string oldCopy, out bool oldRemoved)
     {
         dir = Normalize(dir);
         oldRemoved = true;
@@ -138,7 +141,8 @@ static class Setup
         using (Stream payload = OpenResource(PayloadResource))
         using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
         {
-            int done = 0;
+            long all = 1;
+            foreach (ZipArchiveEntry entry in zip.Entries) all += entry.Length;
             foreach (ZipArchiveEntry entry in zip.Entries)
             {
                 string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
@@ -154,8 +158,7 @@ static class Setup
                     installed.Add(target.Substring(dir.Length + 1));
                     bytes += entry.Length;
                 }
-                done++;
-                Report(progress, 5 + done * 85 / zip.Entries.Count, Lang.T("Copying files\u2026"));
+                Report(progress, (int)(5 + bytes * 85 / all), Lang.T("Copying files\u2026"));
             }
         }
         installed.Add(ManifestName);
@@ -166,6 +169,9 @@ static class Setup
         CreateShortcut(StartMenuShortcut, exe, dir);
         if (desktopShortcut) CreateShortcut(DesktopShortcut, exe, dir);
         else DeleteShortcutIfOurs(DesktopShortcut, dir);
+        FileMenu.Remove();
+        if (fileMenu) FileMenu.Add(dir, Lang.T("Open in PDF Tool"));
+        FileMenu.Refresh();
 
         Report(progress, 96, Lang.T("Adding PDF Tool to Settings > Apps\u2026"));
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
@@ -182,6 +188,7 @@ static class Setup
             key.SetValue("EstimatedSize", (int)(bytes / 1024), RegistryValueKind.DWord);
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            key.SetValue("FileMenu", fileMenu ? 1 : 0, RegistryValueKind.DWord);
         }
         if (oldCopy != null && !string.Equals(Normalize(oldCopy), dir, StringComparison.OrdinalIgnoreCase))
         {
@@ -304,7 +311,7 @@ static class Setup
         }
         if (!quiet)
         {
-            string question = Lang.T("Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.");
+            string question = Lang.T("Remove PDF Tool and its settings from this computer?\n\nYour PDF files aren't affected.");
             if (IsRunning(dir)) question += " " + Lang.T("PDF Tool is open and will be closed; unsaved changes in it will be lost.");
             if (MessageBox.Show(question, Lang.T("Uninstall {0}", AppName), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 1;
         }
@@ -313,7 +320,12 @@ static class Setup
         DeleteShortcutIfOurs(StartMenuShortcut, dir);
         DeleteShortcutIfOurs(DesktopShortcut, dir);
         if (InstalledDir() != null && string.Equals(Normalize(InstalledDir()), dir, StringComparison.OrdinalIgnoreCase))
+        {
             Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false);
+            FileMenu.Remove();
+            FileMenu.Refresh();
+            RemoveSettings();
+        }
         RemoveInstalledFiles(dir);
         if (!quiet) MessageBox.Show(Lang.T("PDF Tool has been removed."), AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
@@ -329,6 +341,19 @@ static class Setup
         cleanup.WorkingDirectory = Path.GetTempPath();
         Process.Start(cleanup);
         return 0;
+    }
+
+    /// Delete what PDF Tool keeps for this account: its settings, the signature's picture
+    /// and the engine's cache (Electron's userData folder, see desktop/main.js).
+    static void RemoveSettings()
+    {
+        string settings = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), AppName);
+        try
+        {
+            if (Directory.Exists(settings)) Directory.Delete(settings, true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// Delete the files listed in the install manifest, then any folders left empty.
@@ -376,6 +401,14 @@ static class Setup
         return RegistryValue("DisplayVersion");
     }
 
+    /// Whether to add PDF Tool to the right-click menu: yes, unless the installed copy was
+    /// set up without it.
+    static bool WantsMenu()
+    {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey))
+            return key == null || !0.Equals(key.GetValue("FileMenu"));
+    }
+
     static string RegistryValue(string name)
     {
         using (RegistryKey key = Registry.CurrentUser.OpenSubKey(UninstallKey))
@@ -412,12 +445,13 @@ static class Setup
     static bool ForEachRunningCopy(string dir, Action<Process> action)
     {
         bool found = false;
-        string exe = Path.Combine(dir, ExeName);
-        foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)))
+        var programs = new List<Process>(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(ExeName)));
+        programs.AddRange(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(HelperName)));
+        foreach (Process p in programs)
         {
             try
             {
-                if (!string.Equals(p.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsInside(p.MainModule.FileName, dir)) continue;
                 found = true;
                 if (action != null) action(p);
             }
@@ -466,6 +500,7 @@ static class Setup
             link.SetWorkingDirectory(workingDir);
             link.SetDescription(Lang.T("Merge, split, reorder and rotate PDF pages"));
             link.SetIconLocation(target, 0);
+            AppIdentity.Mark(link);
             Directory.CreateDirectory(Path.GetDirectoryName(linkPath));
             ((IPersistFile)link).Save(linkPath, true);
         }
@@ -527,6 +562,7 @@ sealed class SetupForm : Form
     readonly TextBox folder = new TextBox();
     readonly Button browse = new Button();
     readonly CheckBox desktop = new CheckBox();
+    readonly CheckBox menu = new CheckBox();
     readonly CheckBox launch = new CheckBox();
     readonly ProgressBar progress = new ProgressBar();
     readonly Label status = new Label();
@@ -550,7 +586,7 @@ sealed class SetupForm : Form
     static readonly Color AmberHover = Color.FromArgb(0xee, 0xb2, 0x1a);
     static readonly Color AmberEdge = Color.FromArgb(0xc4, 0x8d, 0x00);
 
-    public SetupForm(string dir, string oldCopy)
+    public SetupForm(string dir, bool wantsMenu, string oldCopy)
     {
         this.oldCopy = oldCopy;
         string previous = Setup.InstalledVersion();
@@ -564,7 +600,7 @@ sealed class SetupForm : Form
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = SystemColors.Window;
-        ClientSize = new Size(540, 372);
+        ClientSize = new Size(540, 398);
 
         // The app's ink bar across the top, and its amber main button (system colours in high contrast).
         bool brand = !SystemInformation.HighContrast;
@@ -604,16 +640,20 @@ sealed class SetupForm : Form
         desktop.Checked = true;
         desktop.AutoSize = true;
         desktop.Location = new Point(28, 222);
+        menu.Text = Lang.T("Add \"Open in PDF Tool\" to the right-click menu of files");
+        menu.Checked = wantsMenu;
+        menu.AutoSize = true;
+        menu.Location = new Point(28, 248);
         launch.Text = Lang.T("Open PDF Tool when setup finishes");
         launch.Checked = true;
         launch.AutoSize = true;
-        launch.Location = new Point(28, 248);
-        progress.Bounds = new Rectangle(28, 282, 488, 8);
+        launch.Location = new Point(28, 274);
+        progress.Bounds = new Rectangle(28, 308, 488, 8);
         progress.Visible = false;
-        status.Bounds = new Rectangle(26, 296, 490, 20);
+        status.Bounds = new Rectangle(26, 322, 490, 20);
         status.ForeColor = SystemColors.GrayText;
 
-        var footer = new Panel { BackColor = SystemColors.Control, Bounds = new Rectangle(0, 324, 540, 48) };
+        var footer = new Panel { BackColor = SystemColors.Control, Bounds = new Rectangle(0, 350, 540, 48) };
         install.Text = Lang.T(previous == null ? "Install" : previous == BuildInfo.Version ? "Reinstall" : "Update");
         install.Bounds = new Rectangle(330, 10, 94, 28);
         install.Click += OnInstall;
@@ -632,7 +672,7 @@ sealed class SetupForm : Form
         cancel.Click += (s, e) => Close();
         footer.Controls.AddRange(new Control[] { install, cancel });
 
-        Controls.AddRange(new Control[] { header, rule, intro, folderLabel, folder, browse, desktop, launch, progress, status, footer });
+        Controls.AddRange(new Control[] { header, rule, intro, folderLabel, folder, browse, desktop, menu, launch, progress, status, footer });
         AcceptButton = install;
         CancelButton = cancel;
         ResumeLayout(false);
@@ -647,7 +687,7 @@ sealed class SetupForm : Form
             int extra = intro.Top + need.Height + intro.Font.Height / 2 - folderLabel.Top;
             intro.Height = Math.Max(intro.Height, need.Height);
             if (extra <= 0) return;
-            foreach (Control c in new Control[] { folderLabel, folder, browse, desktop, launch, progress, status, footer }) c.Top += extra;
+            foreach (Control c in new Control[] { folderLabel, folder, browse, desktop, menu, launch, progress, status, footer }) c.Top += extra;
             ClientSize = new Size(ClientSize.Width, ClientSize.Height + extra);
         };
     }
@@ -706,14 +746,14 @@ sealed class SetupForm : Form
             return;
 
         SetBusy(true);
-        bool makeDesktop = desktop.Checked;
+        bool makeDesktop = desktop.Checked, addMenu = menu.Checked;
         var worker = new Thread(() =>
         {
             Exception error = null;
             bool oldRemoved = true;
             try
             {
-                Setup.Install(dir, makeDesktop, (percent, message) => BeginInvoke((Action)(() =>
+                Setup.Install(dir, makeDesktop, addMenu, (percent, message) => BeginInvoke((Action)(() =>
                 {
                     progress.Value = percent;
                     status.Text = message;
@@ -733,7 +773,7 @@ sealed class SetupForm : Form
     void SetBusy(bool on)
     {
         busy = on;
-        install.Enabled = cancel.Enabled = browse.Enabled = folder.Enabled = desktop.Enabled = !on;
+        install.Enabled = cancel.Enabled = browse.Enabled = folder.Enabled = desktop.Enabled = menu.Enabled = !on;
         progress.Visible = on;
         UseWaitCursor = on;
     }
@@ -754,7 +794,7 @@ sealed class SetupForm : Form
         status.Text = Lang.T("PDF Tool is installed. You'll find it in the Start menu.");
         install.Text = Lang.T("Finish");
         cancel.Visible = false;
-        browse.Enabled = folder.Enabled = desktop.Enabled = false;
+        browse.Enabled = folder.Enabled = desktop.Enabled = menu.Enabled = false;
         install.Focus();
         if (!oldRemoved)
             MessageBox.Show(this, Lang.T("PDF Tool is now installed in {0}. The old version in {1} couldn't be removed completely: it no longer opens from your shortcuts, and an administrator can delete that folder.", dir, oldCopy),
@@ -822,7 +862,9 @@ static class Lang
         { "Adding PDF Tool to Settings > Apps\u2026", new[] { "Añadiendo PDF Tool a Configuración > Aplicaciones\u2026", "Adicionando o PDF Tool a Configurações > Aplicativos\u2026" } },
         { "Done", new[] { "Listo", "Pronto" } },
         { "PDF Tool isn't installed in this folder.", new[] { "PDF Tool no está instalado en esta carpeta.", "O PDF Tool não está instalado nesta pasta." } },
-        { "Remove PDF Tool from this computer?\n\nYour PDF files aren't affected.", new[] { "¿Quitar PDF Tool de este equipo?\n\nTus archivos PDF no se verán afectados.", "Remover o PDF Tool deste computador?\n\nSeus arquivos PDF não serão afetados." } },
+        { "Remove PDF Tool and its settings from this computer?\n\nYour PDF files aren't affected.", new[] { "¿Quitar PDF Tool y sus ajustes de este equipo?\n\nTus archivos PDF no se verán afectados.", "Remover o PDF Tool e suas configurações deste computador?\n\nSeus arquivos PDF não serão afetados." } },
+        { "Open in PDF Tool", new[] { "Abrir en PDF Tool", "Abrir no PDF Tool" } },
+        { "Add \"Open in PDF Tool\" to the right-click menu of files", new[] { "Añadir «Abrir en PDF Tool» al menú contextual de los archivos", "Adicionar “Abrir no PDF Tool” ao menu de contexto dos arquivos" } },
         { "PDF Tool is open and will be closed; unsaved changes in it will be lost.", new[] { "PDF Tool está abierto y se cerrará; se perderán los cambios que no hayas guardado.", "O PDF Tool está aberto e será fechado; as alterações não salvas serão perdidas." } },
         { "Uninstall {0}", new[] { "Desinstalar {0}", "Desinstalar o {0}" } },
         { "PDF Tool has been removed.", new[] { "Se ha quitado PDF Tool.", "O PDF Tool foi removido." } },

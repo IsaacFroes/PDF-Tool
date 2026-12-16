@@ -10,7 +10,7 @@
 // signature verifiable for years (PAdES B-LT), timestamp whole documents (B-LTA),
 // and report whether the certificates of a signature found in a PDF are trusted.
 //
-// It is compiled into PDF Tool.exe (see launcher.cs) and, when running from
+// It is compiled into PDF Tool Helper.exe (see helper.cs) and, when running from
 // source, loaded by server.py through PowerShell. Both call SigningService.Handle.
 // Written for the C# 5 compiler that ships with Windows (no newer syntax).
 
@@ -412,7 +412,7 @@ namespace PdfToolSigning
 
         /// Sign on a thread of our own. For cards, show a small always-on-top window first and
         /// give it to Windows as the parent of its PIN prompt, so the prompt isn't hidden
-        /// behind the browser.
+        /// behind PDF Tool.
         static byte[] OnSigningThread(bool showWindow, Func<IntPtr, byte[]> work)
         {
             byte[] result = null;

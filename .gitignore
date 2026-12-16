@@ -2,6 +2,9 @@
 build/
 dist/
 
+# Electron, downloaded by the build
+.cache/
+
 # Python
 __pycache__/
 *.pyc

@@ -1,5 +1,5 @@
 // The picture on the signature stamp: a handwritten signature (chosen from an
-// image or drawn here) or a logo. It is kept in this browser, like the other
+// image or drawn here) or a logo. It is kept on this computer, like the other
 // signing choices, and never leaves the computer except inside signed PDFs.
 
 import { t } from './i18n.js';

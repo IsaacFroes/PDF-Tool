@@ -1,33 +1,36 @@
 <#
 .SYNOPSIS
-  Builds the shareable versions of PDF Tool (Windows, macOS, Linux) into the dist folder.
+  Builds PDF Tool for Windows into the dist folder: the installer and the portable ZIP.
 
 .DESCRIPTION
-  Creates:
+  Output:
     dist\PDF-Tool-<version>-Setup.exe     installer (per user, no admin rights needed)
     dist\PDF-Tool-<version>-portable.zip  unzip anywhere and run "PDF Tool.exe"
-    dist\PDF-Tool-<version>-mac-linux.tar.gz  for macOS and Linux (runs server.py)
     dist\SHA256SUMS.txt                   checksums of the files above
 
-  Uses only what ships with Windows 10 and 11: PowerShell and the .NET Framework 4
-  C# compiler. Double-click build.cmd, or run:
+  Needs nothing installed beyond Windows itself: it uses PowerShell and the built-in .NET
+  Framework C# compiler. The first time it downloads Electron, the engine that draws PDF
+  Tool's window, and keeps it in .cache. packaging\electron.json says which version, and
+  the checksums it must have. Double-click build.cmd, or run:
     powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]
+
+  The macOS and Linux packages are built by packaging/build-unix.sh.
 
 .PARAMETER Version
   Version number to stamp on the build. Defaults to the one in packaging\VERSION.
 #>
-[CmdletBinding()]
 param(
     [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
-Set-StrictMode -Version 3
+Set-StrictMode -Version Latest
 
 $root = $PSScriptRoot
 $packaging = Join-Path $root 'packaging'
 $buildDir = Join-Path $root 'build'
 $distDir = Join-Path $root 'dist'
+$cacheDir = Join-Path $root '.cache'
 
 if (-not $Version) { $Version = (Get-Content (Join-Path $packaging 'VERSION') -Raw).Trim() }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must look like 1.2.3 (got '$Version')." }
@@ -42,8 +45,27 @@ Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 
 function Write-Step([string]$Text) { Write-Host "==> $Text" -ForegroundColor Cyan }
 
+# A file from the internet, only with the checksum it must have. Downloaded once.
+function Get-Download {
+    param([string]$Url, [string]$Sha256)
+    $file = Join-Path $cacheDir (Split-Path $Url -Leaf)
+    if (-not (Test-Path $file)) {
+        Write-Step "Downloading $(Split-Path $Url -Leaf)"
+        New-Item -ItemType Directory -Force $cacheDir | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        (New-Object Net.WebClient).DownloadFile($Url, "$file.part")
+        Move-Item "$file.part" $file
+    }
+    $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $Sha256) {
+        Remove-Item $file
+        throw "$(Split-Path $file -Leaf) doesn't have the checksum in packaging\electron.json (it has $actual)."
+    }
+    $file
+}
+
 # ZipFile.CreateFromDirectory in Windows PowerShell writes "\" into entry names,
-# which macOS and Linux unzip tools don't treat as folders. Build it with "/".
+# which some unzip tools don't treat as folders. Build it with "/".
 function New-Zip {
     param([string]$Source, [string]$Destination, [string]$Prefix = '')
     $source = (Resolve-Path $Source).Path.TrimEnd('\')
@@ -59,61 +81,6 @@ function New-Zip {
     }
 }
 
-# The macOS and Linux package is a .tar.gz, which keeps the "executable" mark that
-# its start scripts need (Windows' ZIP writer can't record it). Plain ustar format.
-function New-TarGz {
-    param([string]$Source, [string]$Destination, [string]$Prefix, [string[]]$Executable = @())
-    $source = (Resolve-Path $Source).Path.TrimEnd('\')
-    $mtime = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    $file = [IO.File]::Create($Destination)
-    $gzip = New-Object IO.Compression.GZipStream($file, [IO.Compression.CompressionLevel]::Optimal)
-    try {
-        $writeHeader = {
-            param([string]$Name, [long]$Size, [string]$Mode, [string]$Type)
-            $header = New-Object byte[] 512
-            $put = {
-                param([string]$Text, [int]$Offset, [int]$Length)
-                $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
-                if ($bytes.Length -gt $Length) { throw "Path too long for the tar file: $Text" }
-                [Array]::Copy($bytes, 0, $header, $Offset, $bytes.Length)
-            }
-            & $put $Name 0 100
-            & $put "$Mode`0" 100 8
-            & $put "0000000`0" 108 8
-            & $put "0000000`0" 116 8
-            & $put ([Convert]::ToString($Size, 8).PadLeft(11, '0') + "`0") 124 12
-            & $put ([Convert]::ToString($mtime, 8).PadLeft(11, '0') + "`0") 136 12
-            & $put '        ' 148 8
-            & $put $Type 156 1
-            & $put "ustar`0" 257 6
-            & $put '00' 263 2
-            $sum = 0
-            foreach ($b in $header) { $sum += $b }
-            & $put ([Convert]::ToString($sum, 8).PadLeft(6, '0') + "`0 ") 148 8
-            $gzip.Write($header, 0, 512)
-        }
-        & $writeHeader $Prefix 0 '0000755' '5'
-        Get-ChildItem $source -Recurse | Sort-Object FullName | ForEach-Object {
-            $name = $Prefix + $_.FullName.Substring($source.Length + 1).Replace('\', '/')
-            if ($_.PSIsContainer) {
-                & $writeHeader "$name/" 0 '0000755' '5'
-                return
-            }
-            $data = [IO.File]::ReadAllBytes($_.FullName)
-            $mode = if ($Executable -contains $_.Name) { '0000755' } else { '0000644' }
-            & $writeHeader $name $data.Length $mode '0'
-            $gzip.Write($data, 0, $data.Length)
-            $pad = (512 - $data.Length % 512) % 512
-            if ($pad) { $gzip.Write((New-Object byte[] $pad), 0, $pad) }
-        }
-        $gzip.Write((New-Object byte[] 1024), 0, 1024)
-    }
-    finally {
-        $gzip.Dispose()
-        $file.Dispose()
-    }
-}
-
 function Invoke-Csc {
     param([string]$Out, [string[]]$Sources, [string[]]$Options = @())
     $cscArgs = @(
@@ -126,13 +93,53 @@ function Invoke-Csc {
     if ($LASTEXITCODE -ne 0) { throw "Compiling $(Split-Path $Out -Leaf) failed." }
 }
 
+# Electron's program can also act as plain Node.js, or let itself be debugged, when
+# asked to from outside. PDF Tool needs none of it, so it's switched off for good: these
+# "fuses" are characters after a mark in the program, "1" for on and "0" for off.
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+public static class Fuses
+{
+    public static void TurnOff(string exe, params int[] fuses)
+    {
+        byte[] program = File.ReadAllBytes(exe);
+        byte[] mark = Encoding.ASCII.GetBytes("dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX");
+        int found = -1;
+        for (int i = Array.IndexOf(program, mark[0]); i >= 0 && i < program.Length - 64; i = Array.IndexOf(program, mark[0], i + 1))
+        {
+            int n = 1;
+            while (n < mark.Length && program[i + n] == mark[n]) n++;
+            if (n < mark.Length) continue;
+            if (found >= 0) throw new Exception("The fuses' mark is in the program twice.");
+            found = i + mark.Length;
+        }
+        if (found < 0 || program[found] != 1) throw new Exception("The fuses weren't found, or are of a kind this script doesn't know.");
+        using (var file = new FileStream(exe, FileMode.Open, FileAccess.ReadWrite))
+        {
+            foreach (int fuse in fuses)
+            {
+                if (fuse >= program[found + 1] || (program[found + 2 + fuse] != '0' && program[found + 2 + fuse] != '1')) throw new Exception("Fuse " + fuse + " isn't there.");
+                file.Position = found + 2 + fuse;
+                file.WriteByte((byte)'0');
+            }
+        }
+    }
+}
+'@
+
 Write-Step "Building PDF Tool $Version"
+$engine = Get-Content (Join-Path $packaging 'electron.json') -Raw | ConvertFrom-Json
+$electron = Get-Download "https://github.com/electron/electron/releases/download/v$($engine.version)/electron-v$($engine.version)-win32-x64.zip" $engine.sha256.'win32-x64'
+$rcedit = Get-Download "https://github.com/electron/rcedit/releases/download/v$($engine.rcedit.version)/rcedit-x64.exe" $engine.rcedit.sha256
+
 foreach ($dir in $buildDir, $distDir) {
     if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
     New-Item -ItemType Directory $dir | Out-Null
 }
 
-# Version information compiled into every program.
+# Version information compiled into the programs written here.
 $buildInfo = Join-Path $buildDir 'BuildInfo.cs'
 @"
 using System.Reflection;
@@ -143,47 +150,54 @@ using System.Reflection;
 static class BuildInfo { public const string Version = "$Version"; }
 "@ | Set-Content $buildInfo -Encoding UTF8
 
-Write-Step 'Collecting files'
+Write-Step 'Unpacking Electron'
 $stage = Join-Path $buildDir 'PDF Tool'
-New-Item -ItemType Directory $stage | Out-Null
-Copy-Item (Join-Path $root 'app') $stage -Recurse
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'server.py') $stage
+[IO.Compression.ZipFile]::ExtractToDirectory($electron, $stage)
+Remove-Item (Join-Path $stage 'resources\default_app.asar')
+Rename-Item (Join-Path $stage 'LICENSE') 'LICENSE.electron.txt'
+# The engine's own few texts, in the languages PDF Tool speaks.
+Get-ChildItem (Join-Path $stage 'locales') | Where-Object Name -notin 'en-US.pak', 'en-GB.pak', 'es.pak', 'es-419.pak', 'pt-BR.pak', 'pt-PT.pak' | Remove-Item
 
-Write-Step 'Compiling PDF Tool.exe'
-Invoke-Csc -Out (Join-Path $stage 'PDF Tool.exe') -Sources "$packaging\launcher.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll'
+Write-Step 'Creating PDF Tool.exe'
+$exe = Join-Path $stage 'PDF Tool.exe'
+Rename-Item (Join-Path $stage 'electron.exe') 'PDF Tool.exe'
+[Fuses]::TurnOff($exe, @(0, 2, 3, 7)) # run as Node, NODE_OPTIONS, --inspect, extra rights for file://
+& $rcedit $exe --set-icon "$packaging\pdftool.ico" `
+    --set-file-version "$Version.0" --set-product-version $Version `
+    --set-version-string ProductName 'PDF Tool' --set-version-string FileDescription 'PDF Tool' `
+    --set-version-string CompanyName 'PDF Tool' --set-version-string LegalCopyright 'MIT License' `
+    --set-version-string InternalName 'PDF Tool' --set-version-string OriginalFilename 'PDF Tool.exe'
+if ($LASTEXITCODE -ne 0) { throw 'Setting the icon of PDF Tool.exe failed.' }
+
+Write-Step 'Adding the app'
+$app = Join-Path $stage 'resources\app'
+Copy-Item (Join-Path $root 'desktop') $app -Recurse
+Copy-Item (Join-Path $root 'app') (Join-Path $app 'www') -Recurse
+$package = Get-Content (Join-Path $app 'package.json') -Raw
+[IO.File]::WriteAllText((Join-Path $app 'package.json'), $package.Replace('"version": "0.0.0"', "`"version`": `"$Version`""))
+Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE') $stage
+Invoke-Csc -Out (Join-Path $stage 'resources\PDF Tool Helper.exe') -Sources "$packaging\helper.cs", "$packaging\signing.cs", $buildInfo -Options '/reference:System.Core.dll', '/reference:System.Security.dll'
 
 Write-Step 'Creating the portable ZIP'
-$portable = Join-Path $distDir "PDF-Tool-$Version-portable.zip"
-New-Zip -Source $stage -Destination $portable -Prefix 'PDF Tool/'
+New-Zip -Source $stage -Destination (Join-Path $distDir "PDF-Tool-$Version-portable.zip") -Prefix 'PDF Tool/'
 
-Write-Step 'Creating the macOS and Linux package'
-$unixStage = Join-Path $buildDir 'mac-linux'
-New-Item -ItemType Directory $unixStage | Out-Null
-Copy-Item (Join-Path $root 'app') $unixStage -Recurse
-Copy-Item (Join-Path $root 'README.md'), (Join-Path $root 'LICENSE'), (Join-Path $root 'server.py') $unixStage
-# Git may check scripts out with Windows line endings, which sh can't run.
-$startScript = (Get-Content (Join-Path $packaging 'start.sh') -Raw).Replace("`r`n", "`n")
-$utf8 = New-Object Text.UTF8Encoding($false)
-foreach ($name in 'start.sh', 'Start PDF Tool.command') {
-    [IO.File]::WriteAllText((Join-Path $unixStage $name), $startScript, $utf8)
-}
-New-TarGz -Source $unixStage -Destination (Join-Path $distDir "PDF-Tool-$Version-mac-linux.tar.gz") -Prefix 'PDF Tool/' -Executable 'start.sh', 'Start PDF Tool.command'
-
-Write-Step 'Compiling the uninstaller and installer'
+Write-Step 'Creating the installer'
+$installerSources = "$packaging\installer.cs", "$packaging\shell.cs", $buildInfo
 $installerOptions = @(
     '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
     "/resource:$packaging\logo.png,PDFTool.logo.png"
 )
-Invoke-Csc -Out (Join-Path $stage 'Uninstall.exe') -Sources "$packaging\installer.cs", $buildInfo -Options $installerOptions
+Invoke-Csc -Out (Join-Path $stage 'Uninstall.exe') -Sources $installerSources -Options $installerOptions
 $payload = Join-Path $buildDir 'payload.zip'
 New-Zip -Source $stage -Destination $payload
 $setup = Join-Path $distDir "PDF-Tool-$Version-Setup.exe"
-Invoke-Csc -Out $setup -Sources "$packaging\installer.cs", $buildInfo -Options ($installerOptions + "/resource:$payload,PDFTool.payload.zip")
+Invoke-Csc -Out $setup -Sources $installerSources -Options ($installerOptions + "/resource:$payload,PDFTool.payload.zip")
+Remove-Item $payload
 
 Write-Step 'Writing checksums'
 # Unix line endings, so "sha256sum -c SHA256SUMS.txt" works on macOS and Linux too.
 $sums = Get-ChildItem $distDir -File | Where-Object Name -ne 'SHA256SUMS.txt' |
-    ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name }
+    ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
 [IO.File]::WriteAllText((Join-Path $distDir 'SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
 
 Write-Step "Done. Files in $distDir"

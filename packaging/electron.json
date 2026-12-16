@@ -1,0 +1,13 @@
+{
+  "version": "45.8.0",
+  "sha256": {
+    "win32-x64": "5fb3a836730c6252f53240e0ba40d0d4bfad652760e8c2975331f4d3329aa025",
+    "darwin-arm64": "1eab22e1101e3e3ef23e8a6972a9cf8c10c8e3b0d20609256ab6e6d96166db31",
+    "darwin-x64": "e04599b69bab34a497562412bd193d325c8083a6bd55d59cabfe95426220777f",
+    "linux-x64": "3cd5f5ac6fceb1a79f4ec6c581ae533f254303836680a9a4144a1fafe889a9e3"
+  },
+  "rcedit": {
+    "version": "2.0.0",
+    "sha256": "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
+  }
+}

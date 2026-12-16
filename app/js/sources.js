@@ -217,7 +217,7 @@ function decodeImage(blob) {
     img.onload = () => resolve(img);
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error(t('This image can’t be read. Its format may not be supported by your browser.')));
+      reject(new Error(t('This image can’t be read. Its format may not be supported.')));
     };
     img.src = url;
   });

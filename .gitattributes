@@ -1,2 +1,4 @@
 # Shell scripts must keep Unix line endings to run on macOS and Linux.
 *.sh text eol=lf
+# Read line by line by build-unix.sh.
+packaging/electron.json text eol=lf

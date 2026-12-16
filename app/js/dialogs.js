@@ -19,7 +19,7 @@ import { Shrinker, SizeError } from './compress.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
 import {
   $, clamp, normAngle, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
-  pickSaveLocation, pickFolder, writeToHandle, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
+  pickSaveLocation, pickFolder, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
 } from './util.js';
 
 const selectedIndices = () => state.pages.flatMap((p, i) => (state.selection.has(p.id) ? [i] : []));
@@ -134,24 +134,24 @@ saveForm.addEventListener('submit', async (e) => {
     showOthersError(t('This PDF is certified, which doesn’t allow adding signature fields to it.'));
     return;
   }
-  let handle;
+  let place;
   try {
-    handle = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
+    place = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
   } catch {
     return; // picker cancelled: leave the dialog open
   }
   saveDlg.close('ok');
-  const saved = await savePdf(pages, name, handle, options, signing, signing ? [] : fields);
+  const saved = await savePdf(pages, name, place, options, signing, signing ? [] : fields);
   if (saved && all) state.dirty = false;
 });
 
 /**
- * Create the PDF and save it. options: { title, author, pageNumbers, password,
+ * Create the PDF and save it. place: from pickSaveLocation. options: { title, author, pageNumbers, password,
  * maxSize } (password: needed to open the PDF, or null for none; maxSize: see
  * sizeControls, or null for no limit); signing: { signer, options } to sign it
  * first; fields: empty signature fields to add when not signing (see signPdf).
  */
-async function savePdf(pages, name, handle, options = {}, signing = null, fields = []) {
+async function savePdf(pages, name, place, options = {}, signing = null, fields = []) {
   const notes = [];
   try {
     let shrunk = null;
@@ -197,9 +197,9 @@ async function savePdf(pages, name, handle, options = {}, signing = null, fields
       return shrunk.bytes;
     });
     const blob = new Blob([bytes], { type: 'application/pdf' });
-    if (handle) await writeToHandle(handle, blob);
+    if (place) await place.write(blob);
     else downloadBlob(blob, name);
-    const params = { name: handle?.name ?? name, pages: tn(pages.length, '{n} page', '{n} pages'), size: formatBytes(blob.size) };
+    const params = { name: place?.name ?? name, pages: tn(pages.length, '{n} page', '{n} pages'), size: formatBytes(blob.size) };
     const saved = signing ? t('Signed and saved {name} · {pages} · {size}', params) : t('Saved {name} · {pages} · {size}', params);
     toast([saved, options.password && t('with a password'), shrunkNote(shrunk)].filter(Boolean).join(' · '), { type: 'success' });
     for (const note of notes) toast(note, { timeout: 15000 });
@@ -1466,15 +1466,15 @@ export async function extractSelected() {
   if (!indices.length) return;
   const label = labelForFile(describePages(indices));
   const name = withExt(label.length <= 40 ? t('{name}-pages-{pages}', { name: baseName(), pages: label }) : t('{name}-extract', { name: baseName() }), '.pdf');
-  let handle;
+  let place;
   try {
-    handle = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
+    place = await pickSaveLocation(name, t('PDF document'), 'application/pdf', '.pdf');
   } catch {
     return;
   }
   // Pages of a password-protected PDF keep its password.
   const pages = selectedPages();
-  await savePdf(pages, name, handle, { password: inheritedPassword(pages) || null });
+  await savePdf(pages, name, place, { password: inheritedPassword(pages) || null });
 }
 
 // ---- Split ----
@@ -1548,18 +1548,19 @@ splitForm.addEventListener('submit', async (e) => {
   if (maxSize === undefined) return; // the problem is shown in the dialog
   const password = splitProtect.chosen();
   if (password === undefined) return; // the problem is shown in the dialog
-  const toFolder = splitForm.elements['split-out'].value === 'folder';
+  const prefix = sanitizeFileName($('#split-prefix').value, t('part'));
+  const zipName = t('{name}_split.zip', { name: prefix });
   let dir = null;
-  if (toFolder) {
-    try {
-      dir = await pickFolder();
-    } catch (err) {
-      reportError(t('Couldn’t open the folder'), err);
-      return;
-    }
+  let place = null;
+  try {
+    if (splitForm.elements['split-out'].value === 'folder') dir = await pickFolder();
+    else if (plan.parts.length === 1) place = await pickSaveLocation(splitFileName(prefix, plan.parts[0]), t('PDF document'), 'application/pdf', '.pdf');
+    else place = await pickZipLocation(zipName);
+  } catch (err) {
+    reportError(t('Couldn’t open the save location'), err);
+    return;
   }
   splitDlg.close('ok');
-  const prefix = sanitizeFileName($('#split-prefix').value, t('part'));
   const pages = state.pages.slice();
   try {
     let shrunk = 0;
@@ -1587,7 +1588,7 @@ splitForm.addEventListener('submit', async (e) => {
         files.push({ name, blob: new Blob([bytes], { type: 'application/pdf' }) });
       }
       uniqueNames(files);
-      await deliverFiles(files, dir, t('{name}_split.zip', { name: prefix }), progress);
+      await deliverFiles(files, dir, place, zipName, progress);
     });
     const n = plan.parts.length;
     const done = dir ? tn(n, 'Split into {n} file in “{folder}”', 'Split into {n} files in “{folder}”', { folder: dir.name }) : tn(n, 'Split into {n} file', 'Split into {n} files');
@@ -1601,17 +1602,26 @@ splitForm.addEventListener('submit', async (e) => {
 
 splitDlg.addEventListener('close', () => splitProtect.clear());
 
-/** Write several files into a folder, or download them (as a ZIP when there's more than one). */
-async function deliverFiles(files, dir, zipName, progress) {
+const pickZipLocation = (name) => pickSaveLocation(name, t('ZIP file'), 'application/zip', '.zip');
+
+/**
+ * Write files into a folder (dir), or as one file (a ZIP when there's more than one) in a
+ * place from pickSaveLocation, or downloaded when that's null.
+ */
+async function deliverFiles(files, dir, place, zipName, progress) {
   if (dir) {
     progress(0.9, t('Saving files…'));
     await writeFilesToFolder(dir, files, (f) => progress(0.9 + f * 0.1));
-  } else if (files.length === 1) {
-    downloadBlob(files[0].blob, files[0].name);
-  } else {
-    progress(0.9, t('Packing the ZIP file…'));
-    downloadBlob(await zipFiles(files, (f) => progress(0.9 + f * 0.1)), zipName);
+    return;
   }
+  let [{ blob, name }] = files;
+  if (files.length > 1) {
+    progress(0.9, t('Packing the ZIP file…'));
+    blob = await zipFiles(files, (f) => progress(0.9 + f * 0.1));
+    name = zipName;
+  }
+  if (place) await place.write(blob);
+  else downloadBlob(blob, name);
 }
 
 // ---- Save as images ----
@@ -1652,14 +1662,17 @@ imgForm.addEventListener('submit', async (e) => {
   const names = indices.map((i) => sanitizeFileName(t('{name}_page-{n}', { name: prefix, n: String(i + 1).padStart(digits, '0') })) + ext);
 
   // Ask where to save before the (possibly slow) rendering, while the click still counts.
-  let handle = null;
+  const zipName = t('{name}_images.zip', { name: prefix });
+  let place = null;
   let dir = null;
   try {
     if (indices.length === 1) {
       const mime = settings.format === 'jpeg' ? 'image/jpeg' : 'image/png';
-      handle = await pickSaveLocation(names[0], t('{format} image', { format: ext.slice(1).toUpperCase() }), mime, ext);
+      place = await pickSaveLocation(names[0], t('{format} image', { format: ext.slice(1).toUpperCase() }), mime, ext);
     } else if (imgForm.elements['img-out'].value === 'folder') {
       dir = await pickFolder();
+    } else {
+      place = await pickZipLocation(zipName);
     }
   } catch (err) {
     reportError(t('Couldn’t open the save location'), err);
@@ -1676,8 +1689,7 @@ imgForm.addEventListener('submit', async (e) => {
         onProgress: (f) => progress(f * 0.9, t('Rendering page {n} of {total}…', { n: Math.min(pages.length, Math.floor(f * pages.length) + 1), total: pages.length })),
       });
       const files = blobs.map((blob, k) => ({ name: names[k], blob }));
-      if (handle) await writeToHandle(handle, files[0].blob);
-      else await deliverFiles(files, dir, t('{name}_images.zip', { name: prefix }), progress);
+      await deliverFiles(files, dir, place, zipName, progress);
     });
     toast(tn(pages.length, 'Saved {n} image', 'Saved {n} images'), { type: 'success' });
   } catch (err) {

@@ -1,21 +1,8 @@
 @echo off
-title PDF Tool
-cd /d "%~dp0"
-
-where python >nul 2>&1
-if %errorlevel%==0 (
-    python server.py %*
-    goto :end
+rem Opens the PDF Tool that build.cmd built, without installing it.
+if exist "%~dp0build\PDF Tool\PDF Tool.exe" (
+    start "" "%~dp0build\PDF Tool\PDF Tool.exe" %*
+) else (
+    echo PDF Tool hasn't been built yet. Run build.cmd first.
+    pause
 )
-
-where py >nul 2>&1
-if %errorlevel%==0 (
-    py -3 server.py %*
-    goto :end
-)
-
-echo Python 3 was not found.
-echo Install it from https://www.python.org/downloads/ and run this file again.
-
-:end
-pause

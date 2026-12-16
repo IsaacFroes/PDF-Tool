@@ -6,7 +6,9 @@ maximum file size, export pages as images, add or remove passwords, and sign
 PDFs with your digital certificate or ID card (such as the Spanish DNIe).
 Everything happens on your computer. Files are never uploaded.
 
-PDF Tool speaks English, Spanish (Spain) and Portuguese (Brazil).
+PDF Tool is a program of its own for Windows, macOS and Linux. It brings everything it
+needs: no browser, Word or anything else has to be installed. It speaks English, Spanish
+(Spain) and Portuguese (Brazil).
 
 ## Installing
 
@@ -25,41 +27,47 @@ remove the old copy.
 **Portable:** unzip `PDF-Tool-<version>-portable.zip` anywhere (for example a
 USB stick) and run `PDF Tool.exe` inside the `PDF Tool` folder. Nothing is installed.
 
-PDF Tool opens in its own window, using your default browser if it's Chrome,
-Edge, Brave or Vivaldi, and Edge otherwise. It closes itself shortly after you
-close that window.
+**From the right-click menu:** right-click PDFs, images or Word documents and choose
+**Open in PDF Tool**. Select several first to open them together in one window. On
+Windows 11 it may be under **Show more options**. Setup adds it, unless you untick it.
 
 > **"Windows protected your PC"?** The programs aren't code-signed, so Windows
 > SmartScreen may warn you the first time. Click **More info**, then **Run anyway**.
 
-**Uninstalling:** Settings > Apps > Installed apps > PDF Tool > Uninstall.
-Your PDF files are not touched.
+**Uninstalling:** Settings > Apps > Installed apps > PDF Tool > Uninstall. PDF Tool's
+settings go too (they're in `%APPDATA%\PDF Tool`). Your PDF files are not touched.
 
 **For IT / scripted installs:**
 
 ```
-PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop]
+PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop] [/nomenu]
 "%LOCALAPPDATA%\Programs\PDF Tool\Uninstall.exe" /quiet
 ```
 
-The installer is in Windows' display language when that's Spanish or
-Portuguese, and in English otherwise; `/lang=es`, `/lang=pt-BR` or `/lang=en`
-chooses one.
+`/nodesktop` leaves out the desktop shortcut and `/nomenu` the right-click menu. The
+installer is in Windows' display language when that's Spanish or Portuguese, and in
+English otherwise; `/lang=es`, `/lang=pt-BR` or `/lang=en` chooses one.
 
-### macOS and Linux
+### macOS
 
-Download `PDF-Tool-<version>-mac-linux.tar.gz` and extract it (double-click it
-on macOS). In the `PDF Tool` folder:
+Download `PDF-Tool-<version>-mac-arm64.zip` for a Mac with Apple silicon (M1 or
+later) or `PDF-Tool-<version>-mac-x64.zip` for an Intel one, open it, and drag
+**PDF Tool** to your Applications folder. PDF Tool isn't registered with Apple, so the
+first time macOS refuses to open it: go to **System Settings > Privacy & Security** and
+click **Open Anyway**. **Open With** in the Finder offers PDF Tool for the files it opens.
 
-- **macOS:** double-click `Start PDF Tool.command`. The first time, macOS may say
-  it's from an unidentified developer: right-click it, choose **Open**, then
-  **Open** again.
-- **Linux:** run `./start.sh` (or `python3 server.py`).
+### Linux
 
-PDF Tool opens in your web browser; keep the Terminal window open while you use
-it. It needs Python 3.7 or later, which most Linux systems have; on macOS, the
-first run may offer to install it (or get it from python.org). Everything works
-the same as on Windows except digital signatures, which need Windows.
+On Debian, Ubuntu and their relatives, install the `.deb`:
+
+```
+sudo apt install ./PDF-Tool-<version>-linux-x64.deb
+```
+
+On others, extract `PDF-Tool-<version>-linux-x64.tar.gz` and run `pdf-tool` in the
+`PDF Tool` folder.
+
+Everything works the same as on Windows except digital signatures, which need Windows.
 
 ## What it does
 
@@ -71,8 +79,8 @@ the same as on Windows except digital signatures, which need Windows.
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
 | **Images as pages** | Add JPG, PNG, WEBP, GIF or BMP files; each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
-| **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. With Microsoft Word or LibreOffice installed, `PDF Tool.exe` has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
-| **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or (Chrome/Edge) separate files in a folder you pick. |
+| **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. On Windows, if Microsoft Word or LibreOffice happens to be installed, it has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
+| **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
@@ -121,18 +129,13 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   result is the same on every computer. Check the pages after adding one.
 - **Maximum file size:** a signed PDF kept as it is can't be made smaller
   without breaking its signatures, so PDF Tool tells you instead.
-- In Chrome, Edge and Brave, saving asks where to put the file. Other browsers
-  save to your Downloads folder.
 
 ### Digital signatures
 
-- Signing needs the Windows version (`PDF Tool.exe`). The PDF never leaves the
-  app: only a fingerprint (SHA-256 hash) of it goes to PDF Tool's own helper on
-  this computer, which signs it with your certificate through Windows. Only
-  the windows PDF Tool opened itself can use that helper: websites, other
-  programs and other people signed in to the computer can't. A PDF Tool window
-  you open another way (a bookmark, a copied address) can do everything except
-  use your certificates.
+- Signing needs the Windows version. The PDF never leaves the app: only a fingerprint
+  (SHA-256 hash) of it goes to PDF Tool's own helper on this computer, which signs it
+  with your certificate through Windows. Nothing else can use that helper through PDF
+  Tool: it doesn't listen on the network, and only PDF Tool's window talks to it.
 - **DNIe and other ID cards:** you need a card reader and the card's Windows
   driver (for the DNIe, from the official DNIe website; Windows Update often
   installs it). Insert the card, wait a few seconds and click **Refresh**. The
@@ -179,7 +182,7 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 - **Handwritten signature or logo:** open **What the stamp shows**, tick
   **Handwritten signature or logo** and choose an image (a scan or photo of your signature on white paper, whose
   background is made transparent, or a logo), or click **Draw…** to sign with
-  the mouse, a pen or a finger. It's kept in this browser for next time. The
+  the mouse, a pen or a finger. It's kept on this computer for next time. The
   stamp's text can be in any language (Cyrillic, Greek, Chinese…): lines the
   standard PDF font can't show are drawn as images.
 - **Language of the stamp:** the stamp's own words ("Digitally signed by",
@@ -212,32 +215,51 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 
 ## For developers
 
-**Run from source:** double-click `Start PDF Tool.bat`, or run `python server.py`
-(options: `--port 9000`, `--no-browser`). It serves the `app` folder on
-<http://127.0.0.1:8737/> until you press Ctrl+C. The address it prints ends in
-`#k=` and a secret made for that run: signing (on Windows) works only in windows
-opened with it.
+**How it's made:** the app is the web page in `app`, drawn by
+[Electron](https://www.electronjs.org), which comes with it. The page runs in a sandbox
+and can't reach the network. `desktop` opens the windows and gives the page its files;
+on Windows, a small helper signs with the certificates there.
 
-**Build the installer and the packages:** double-click `build.cmd`, or run
-`powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs
-nothing beyond Windows itself (PowerShell and the built-in .NET Framework C#
-compiler) and writes:
+**Build the Windows version:** double-click `build.cmd`, or run
+`powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs nothing
+installed beyond Windows itself (PowerShell and the built-in .NET Framework C#
+compiler); the first time, it downloads Electron and checks it against the checksum in
+`packaging/electron.json`. It writes:
 
 ```
 dist\PDF-Tool-<version>-Setup.exe
 dist\PDF-Tool-<version>-portable.zip
-dist\PDF-Tool-<version>-mac-linux.tar.gz
 dist\SHA256SUMS.txt
 ```
+
+`Start PDF Tool.bat` opens the version just built, without installing it.
+
+**Build the macOS and Linux versions:** run `packaging/build-unix.sh` on a Mac or on
+Linux. `.github/workflows/packages.yml` does it on GitHub's machines, and checks there
+that PDF Tool starts.
+
+**While changing the page:** `python server.py` serves `app` on
+<http://127.0.0.1:8737/>, to try it in a browser without building. The address it prints
+ends in `#k=` and a secret made for that run: signing (on Windows) works only in windows
+opened with it.
+
+**Updating Electron:** it gets security fixes every few weeks. Change the version and the
+checksums in `packaging/electron.json` (they're in the release's `SHASUMS256.txt`),
+build, test, and release.
 
 The version comes from `packaging\VERSION`. Bump it before sharing a new
 release, so installed copies show **Update** instead of **Reinstall**.
 
 ```
-Start PDF Tool.bat     runs server.py (development)
-server.py              localhost web server, Python standard library only
-                       (on Windows it signs through PowerShell and signing.cs)
-build.cmd / build.ps1  builds dist\ (see above)
+build.cmd / build.ps1  builds the Windows version into dist\ (see above)
+Start PDF Tool.bat     opens the version just built
+server.py              serves app/ to a browser, for development only (Python standard
+                       library; on Windows it signs through PowerShell and signing.cs)
+desktop/               PDF Tool as a program, around the page (Electron)
+  main.js              windows, the page's files, files opened with PDF Tool, saving
+  preload.js           what the page can ask of main.js
+  helper.js            talks to the Windows helper
+  texts.js             the texts outside the page, in its three languages
 app/                   the web app itself
   index.html           page structure, dialogs and icons
   css/styles.css       styling: light and dark, each file's divider colours
@@ -269,7 +291,8 @@ app/                   the web app itself
   js/stamp-image.js    the stamp's picture (an image file, or drawn)
   js/guard.js          the warning before editing a signed PDF
   js/dialogs.js        Save / Split / Images / Preview dialogs
-  js/lifeline.js       tells the desktop launcher which windows are open
+  js/desktop.js        the program around the page: files it was opened with, its look,
+                       saving
   js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
   js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,
@@ -278,20 +301,21 @@ app/                   the web app itself
                        and Liberation fonts and, in vendor/fonts/ui, Archivo, the
                        app's own typeface (licences in vendor/licenses)
 packaging/
-  launcher.cs          PDF Tool.exe: serves app/ on 127.0.0.1, opens the window
-                       (with a secret for the signing helper in its address),
-                       exits when the last window closes
+  helper.cs            PDF Tool Helper.exe: answers signing requests from the app, and
+                       gathers the files selected in the right-click menu
   signing.cs           lists Windows certificates (incl. DNIe), creates the CMS
                        signatures, gets timestamps, collects OCSP/CRL validation
                        data and checks trust and revocation; converts Word
                        documents through Word or LibreOffice; built into
-                       PDF Tool.exe, and loaded by server.py through PowerShell
+                       the helper, and loaded by server.py through PowerShell
                        when run from source
   installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
-  start.sh             starts server.py on macOS and Linux (also packaged as
-                       "Start PDF Tool.command" for macOS)
+  shell.cs             the right-click menu and the taskbar identity they set up
+  build-unix.sh        builds the macOS and Linux versions
+  check.py             checks that a version just built starts and opens files
+  electron.json        which Electron to use, and its checksums
   app.manifest         runs without admin rights; DPI aware
-  pdftool.ico, logo.png
+  pdftool.ico, pdftool.icns, icon.png, logo.png
   VERSION
 ```
 
@@ -304,11 +328,13 @@ English. Key names are spelled `kbd:` plus the English name (`kbd:Shift`).
 `index.html` is translated when PDF Tool starts, so a new label there only
 needs its entries in the locale files. The Windows programs keep their own
 short tables: `Texts` in `signing.cs` (the helper's messages, in the language
-the app sends with each request) and `Lang` in `installer.cs` and
-`launcher.cs` (Windows' display language).
+the app sends with each request) and `Lang` in `installer.cs` (Windows' display
+language). `desktop/texts.js` has the texts around the page.
 
 ## License
 
 PDF Tool is released under the [MIT License](LICENSE): you can use, change
 and share it freely, keeping its copyright notice. The libraries and fonts it
-includes keep their own licenses, which are in `app/vendor/licenses`.
+includes keep their own licenses, which are in `app/vendor/licenses`. Those of Electron
+and of Chromium, inside it, come next to the program: `LICENSE.electron.txt` and
+`LICENSES.chromium.html`.
