@@ -1,41 +1,59 @@
-# PDF Tool
+<p align="center"><img src="packaging/icon.png" width="96" alt=""></p>
 
-A desktop tool for editing PDFs. Merge files, reorder, rotate and delete pages,
-turn images and Word documents into pages, split documents, make PDFs fit a
-maximum file size, export pages as images, add or remove passwords, and sign
-PDFs with your digital certificate or ID card (such as the Spanish DNIe).
-Everything happens on your computer. Files are never uploaded.
+<h1 align="center">PDF Tool</h1>
 
-PDF Tool is a program of its own for Windows, macOS and Linux. It brings everything it
-needs: no browser, Word or anything else has to be installed. It speaks English, Spanish
-(Spain) and Portuguese (Brazil).
+<p align="center"><b>Merge, split, fill in and sign PDFs on your own computer.</b><br>
+Free and open source. No account. Your files are never uploaded.</p>
+
+<p align="center"><a href="https://github.com/IsaacFroes/PDF-Tool/releases/latest"><b>Download PDF Tool</b></a> for Windows, macOS or Linux</p>
+
+![PDF Tool with five documents open: their pages in a grid, each file with its own colour, shown half in light mode and half in dark mode](docs/images/pdf-tool.png)
+
+## What it does
+
+- **Combine** PDFs, photos and Word documents into one PDF, with the pages in any order.
+- **Rotate, delete and duplicate** pages, or add blank ones. Everything can be undone.
+- **Split** a PDF into several, or save only the pages you pick.
+- **Fill in forms**, which stay editable in the PDF you save.
+- **Sign** with your digital certificate or an ID card such as the Spanish DNIe, and
+  **check** the signatures in PDFs you receive.
+- **Make a PDF smaller** to fit an upload limit, or **protect it with a password**.
+- **Add page numbers**, or **turn pages into images** (PNG or JPG).
+
+It works the same on Windows, macOS and Linux (signing needs Windows), in English,
+Spanish and Portuguese, in light or dark mode. It brings everything it needs: no
+browser, Word or anything else has to be installed.
 
 ## Installing
 
-Download it from the [releases page](https://github.com/IsaacFroes/PDF-Tool/releases).
-
 ### Windows 10 and 11
 
-**Installer:** run `PDF-Tool-<version>-Setup.exe` and click **Install**. It
-installs for your Windows account only, so it doesn't need administrator rights.
-Afterwards, open **PDF Tool** from the Start menu (or the desktop shortcut). To
-update, run the new version's setup the same way. If an older version is in a
-folder only administrators can change (such as `C:\Program Files`), setup
-installs the new one for your account and asks Windows' permission once to
-remove the old copy.
+1. Download `PDF-Tool-<version>-Setup.exe` from the
+   [latest release](https://github.com/IsaacFroes/PDF-Tool/releases/latest).
+2. Run it and click **Install**. It installs for your Windows account only, so it doesn't
+   need administrator rights.
+3. Open **PDF Tool** from the Start menu. You can also right-click PDFs, images or Word
+   documents and choose **Open in PDF Tool** (on Windows 11 it may be under **Show more
+   options**).
 
-**Portable:** unzip `PDF-Tool-<version>-portable.zip` anywhere (for example a
-USB stick) and run `PDF Tool.exe` inside the `PDF Tool` folder. Nothing is installed.
+> **"Windows protected your PC"?** PDF Tool isn't code-signed, so Windows SmartScreen
+> may warn you the first time. Click **More info**, then **Run anyway**.
 
-**From the right-click menu:** right-click PDFs, images or Word documents and choose
-**Open in PDF Tool**. Select several first to open them together in one window. On
-Windows 11 it may be under **Show more options**. Setup adds it, unless you untick it.
+To update, run the new version's setup the same way. To use PDF Tool without installing
+it, download `PDF-Tool-<version>-portable.zip` instead, unzip it anywhere (a USB stick
+works too) and run `PDF Tool.exe` in the `PDF Tool` folder.
 
-> **"Windows protected your PC"?** The programs aren't code-signed, so Windows
-> SmartScreen may warn you the first time. Click **More info**, then **Run anyway**.
+<details>
+<summary>Uninstalling, older copies, and installing from a script</summary>
 
 **Uninstalling:** Settings > Apps > Installed apps > PDF Tool > Uninstall. PDF Tool's
 settings go too (they're in `%APPDATA%\PDF Tool`). Your PDF files are not touched.
+
+**An older copy in `C:\Program Files`:** setup installs the new version for your account
+and asks Windows' permission once to remove the old copy.
+
+**The right-click menu:** setup adds **Open in PDF Tool**, unless you untick it. Select
+several files first to open them together in one window.
 
 **For IT / scripted installs:**
 
@@ -48,17 +66,21 @@ PDF-Tool-<version>-Setup.exe /quiet [/dir="C:\path\PDF Tool"] [/nodesktop] [/nom
 installer is in Windows' display language when that's Spanish or Portuguese, and in
 English otherwise; `/lang=es`, `/lang=pt-BR` or `/lang=en` chooses one.
 
+</details>
+
 ### macOS
 
-Download `PDF-Tool-<version>-mac-arm64.zip` for a Mac with Apple silicon (M1 or
-later) or `PDF-Tool-<version>-mac-x64.zip` for an Intel one, open it, and drag
-**PDF Tool** to your Applications folder. PDF Tool isn't registered with Apple, so the
-first time macOS refuses to open it: go to **System Settings > Privacy & Security** and
-click **Open Anyway**. **Open With** in the Finder offers PDF Tool for the files it opens.
+1. Download `PDF-Tool-<version>-mac-arm64.zip` for a Mac with Apple silicon (M1 or later),
+   or `PDF-Tool-<version>-mac-x64.zip` for an Intel one.
+2. Open it and drag **PDF Tool** to your Applications folder.
+3. PDF Tool isn't registered with Apple, so the first time macOS refuses to open it: go to
+   **System Settings > Privacy & Security** and click **Open Anyway**.
+
+**Open With** in the Finder then offers PDF Tool for the files it opens.
 
 ### Linux
 
-On Debian, Ubuntu and their relatives, install the `.deb`:
+On Debian, Ubuntu and their relatives, download the `.deb` and install it:
 
 ```
 sudo apt install ./PDF-Tool-<version>-linux-x64.deb
@@ -67,9 +89,79 @@ sudo apt install ./PDF-Tool-<version>-linux-x64.deb
 On others, extract `PDF-Tool-<version>-linux-x64.tar.gz` and run `pdf-tool` in the
 `PDF Tool` folder.
 
-Everything works the same as on Windows except digital signatures, which need Windows.
+## How to use it
 
-## What it does
+### Put files together into one PDF
+
+1. Click **Add files**, or drag files onto the window: PDFs, images (JPG, PNG, WEBP, GIF
+   or BMP) and Word documents.
+2. Every file gets its own colour, so you can see where each page came from. Drag the
+   pages into order, and hover a page to rotate or delete it.
+3. Click **Save PDF**.
+
+### Fill in a form and sign it
+
+![A membership form filled in, with a box that says "Sign here", and the same form after signing, with the signature stamp in that box](docs/images/fill-and-sign.png)
+
+1. Double-click a page that has fields to fill in (or click **Fill in** in the message
+   that appears when you add it). Type in its fields, tick its boxes and choose from its lists.
+2. Click **Sign here** on the box left for a signature.
+3. Choose your certificate and click **Sign and save**.
+
+What you type stays editable in the saved PDF.
+
+### Sign a PDF
+
+<img src="docs/images/sign.png" align="right" width="400" alt="The Sign PDF dialog: a certificate chosen, the signature stamp, and its options">
+
+Click **Sign**, choose a certificate and click **Sign and save**. PDF Tool can sign with:
+
+- certificates installed in Windows (for example from the FNMT);
+- ID cards in a card reader, such as the DNIe: put it in the reader and click
+  **Refresh**, and Windows asks for your PIN;
+- certificate files (`.pfx` or `.p12`).
+
+The signature shows on the page as a stamp with your name and the date. You can move it,
+resize it, and add your handwritten signature to it. A trusted timestamp is added too, so
+the signature can still be checked after your certificate expires.
+
+Signing needs the Windows version.
+
+<br clear="right">
+
+### Make a PDF smaller, or add a password
+
+<img src="docs/images/save.png" align="right" width="400" alt="The Save PDF dialog with a password set and a maximum size of 2 MB">
+
+Both are in the **Save PDF** dialog:
+
+- **File size:** tick **Keep the PDF under a maximum size** and type the limit, such as
+  2 MB for an upload form. PDF Tool makes the PDF only as small as needed, with the best
+  quality that fits.
+- **Password:** tick **Require a password to open the PDF** and type it twice.
+
+**Split** has the same options for each of the files it makes.
+
+<br clear="right">
+
+### Split a PDF, or save some of its pages
+
+Click **Split** and choose how: every few pages, ranges such as `1-3, 4, 5-`, or before
+each page you selected. You get a ZIP file, or separate files in a folder you choose.
+
+To save only some pages, select them (Ctrl+click) and press **E**.
+
+### Check the signatures in a PDF
+
+Open a signed PDF and click its **signatures** badge in the file list. For each signature
+you see who signed and when, whether the document has changed since, and whether the
+certificate is trusted and not revoked. PDF Tool trusts the authorities Windows trusts and
+those on the EU Trusted List.
+
+## Every feature
+
+<details>
+<summary>Every feature, and where to find it</summary>
 
 | Task | How |
 | --- | --- |
@@ -98,49 +190,118 @@ Everything works the same as on Windows except digital signatures, which need Wi
 
 Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes the thumbnails.
 
-## Good to know
+</details>
 
-- **Protected PDFs**: PDF Tool opens password-protected PDFs (AES-256, AES-128
-  and the older RC4 encryptions) once you type the password, and edits them like
-  any other. Some PDFs open without a password but their author restricted
-  changing or copying them: PDF Tool asks for their permissions password, and
-  without it adds their pages as high-resolution images, which look the same
-  but whose text isn't selectable. A forgotten password can't be recovered.
-- A signed PDF keeps its signatures when you sign it or save it with the same
-  password. Adding, changing or removing its password makes a new PDF, which
-  can't keep them (the Save dialog warns you).
-- **Forms:** fillable fields keep working when you merge, split, reorder or
-  duplicate pages. When two files (or two copies of a page) have a field with
-  the same name, the second one gets a number added to its name, so that each
-  keeps its own value. Filling in a signed PDF keeps its signatures, unless it
-  was certified against any change. The forms' own scripts don't run in PDF
-  Tool, so a total that a form works out by itself isn't updated until you open
-  it in a program such as Acrobat. A PDF made by printing a form ("Microsoft
-  Print to PDF") is only a picture of it, with no fields to fill in or sign in.
-- Bookmarks (the outline) from source PDFs aren't carried into the saved file,
-  except when you save all of a form's pages in their order, or only add, change
-  or remove a PDF's password.
-- **Word documents converted by PDF Tool itself** look close to Word, but
-  not always the same: a line or a page can break elsewhere, and some things
-  aren't drawn (charts and drawings saved as EMF/WMF, text in other scripts
-  such as Chinese). It uses free fonts that take the same room as Office's
-  (Carlito for Calibri, Caladea for Cambria, Liberation for Arial, Times New
-  Roman and Courier New, and the closest of them for other fonts), so the
-  result is the same on every computer. Check the pages after adding one.
-- **Maximum file size:** a signed PDF kept as it is can't be made smaller
-  without breaking its signatures, so PDF Tool tells you instead.
+## Questions
 
-### Digital signatures
+<details>
+<summary><b>Are my files uploaded anywhere?</b></summary>
+
+No. Everything happens on your computer, and PDF Tool works without internet. Only
+signing and checking signatures go online, to ask the certificates' issuers and a
+timestamp service. They receive certificate numbers and a fingerprint of the signature,
+never the document.
+
+</details>
+
+<details>
+<summary><b>Can I open PDFs that have a password?</b></summary>
+
+Yes. PDF Tool opens password-protected PDFs (AES-256, AES-128 and the older RC4
+encryptions) once you type the password, and edits them like any other. What you save
+from them gets the same password (extracted pages too), unless you untick the box to
+remove it or type another one.
+
+Some PDFs open without a password, but their author restricted changing or copying them.
+PDF Tool asks for their permissions password, and without it adds their pages as
+high-resolution images, which look the same but whose text isn't selectable. A forgotten
+password can't be recovered.
+
+</details>
+
+<details>
+<summary><b>Why does PDF Tool warn me when I change a signed PDF?</b></summary>
+
+A signature covers the document exactly as it was signed. You can sign a signed PDF
+again, fill in its forms or save it with the same password, and its signatures stay
+valid. Reordering, rotating, deleting or adding pages, page numbers, or adding, changing
+or removing its password make a new PDF, which can't carry the signatures of the
+original. PDF Tool tells you as soon as you change the pages of a signed PDF, and
+**Undo it** reverts the change.
+
+A signed PDF kept as it is can't be made smaller either, as that would break its
+signatures.
+
+</details>
+
+<details>
+<summary><b>My DNIe or ID card isn't listed when I sign</b></summary>
+
+You need a card reader and the card's Windows driver (for the DNIe, from the official
+DNIe website; Windows Update often installs it). Insert the card, wait a few seconds and
+click **Refresh**. The DNIe has two certificates: use the one marked **For signing**
+(FIRMA), not the one for logging in. Windows asks for the PIN in its own window.
+
+</details>
+
+<details>
+<summary><b>Can I sign on a Mac or on Linux?</b></summary>
+
+No. Everything else works the same on the three systems, but signing, and checking
+whether a signature's certificate is trusted, need the Windows version.
+
+</details>
+
+<details>
+<summary><b>A Word document looks a little different</b></summary>
+
+PDF Tool converts Word documents (`.docx`) itself, without Word. The result is close to
+Word but not always the same: a line or a page can break elsewhere, and some things
+aren't drawn (charts and drawings saved as EMF/WMF, text in other scripts such as
+Chinese). It uses free fonts that take the same room as Office's (Carlito for Calibri,
+Caladea for Cambria, Liberation for Arial, Times New Roman and Courier New, and the
+closest of them for other fonts), so the result is the same on every computer. Check
+the pages after adding one.
+
+On Windows, if Microsoft Word or LibreOffice happens to be installed, PDF Tool has them
+convert the document instead, so the pages look exactly as in Word. They also convert
+`.doc`, `.odt` and `.rtf` files.
+
+</details>
+
+<details>
+<summary><b>Do forms keep working after I merge or split them?</b></summary>
+
+Yes. Fillable fields keep working when you merge, split, reorder or duplicate pages.
+When two files (or two copies of a page) have a field with the same name, the second one
+gets a number added to its name, so that each keeps its own value. Filling in a signed
+PDF keeps its signatures, unless it was certified against any change.
+
+A form's own scripts don't run in PDF Tool, so a total that a form works out by itself
+isn't updated until you open it in a program such as Acrobat. A PDF made by printing a
+form ("Microsoft Print to PDF") is only a picture of it, with no fields to fill in or
+sign in.
+
+</details>
+
+<details>
+<summary><b>What happens to bookmarks?</b></summary>
+
+The bookmarks (outline) of the PDFs you add aren't carried into the saved file, except
+when you save all of a form's pages in their order, or only add, change or remove a
+PDF's password.
+
+</details>
+
+## Digital signatures in detail
+
+<details>
+<summary>Standards, timestamps, long-term validation, revocation, certifying and more</summary>
 
 - Signing needs the Windows version. The PDF never leaves the app: only a fingerprint
   (SHA-256 hash) of it goes to PDF Tool's own helper on this computer, which signs it
   with your certificate through Windows. Nothing else can use that helper through PDF
   Tool: it doesn't listen on the network, and only PDF Tool's window talks to it.
-- **DNIe and other ID cards:** you need a card reader and the card's Windows
-  driver (for the DNIe, from the official DNIe website; Windows Update often
-  installs it). Insert the card, wait a few seconds and click **Refresh**. The
-  DNIe has two certificates: use the one marked **For signing** (FIRMA), not
-  the one for logging in. Windows asks for the PIN in its own window.
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
   check. With a timestamp and long-term validation they are PAdES B-LTA.
@@ -214,131 +375,11 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
   none) can't take another signature, and a certified PDF can't get new
   signature fields.
 
+</details>
+
 ## For developers
 
-**How it's made:** the app is the web page in `app`, drawn by
-[Electron](https://www.electronjs.org), which comes with it. The page runs in a sandbox
-and can't reach the network. `desktop` opens the windows and gives the page its files;
-on Windows, a small helper signs with the certificates there.
-
-**Build the Windows version:** double-click `build.cmd`, or run
-`powershell -ExecutionPolicy Bypass -File build.ps1 [-Version 1.2.3]`. It needs nothing
-installed beyond Windows itself (PowerShell and the built-in .NET Framework C#
-compiler); the first time, it downloads Electron and checks it against the checksum in
-`packaging/electron.json`. It writes:
-
-```
-dist\PDF-Tool-<version>-Setup.exe
-dist\PDF-Tool-<version>-portable.zip
-dist\SHA256SUMS.txt
-```
-
-`Start PDF Tool.bat` opens the version just built, without installing it.
-
-**Build the macOS and Linux versions:** run `packaging/build-unix.sh` on a Mac or on
-Linux. `.github/workflows/packages.yml` does it on GitHub's machines, and checks there
-that PDF Tool starts.
-
-**While changing the page:** `python server.py` serves `app` on
-<http://127.0.0.1:8737/>, to try it in a browser without building. The address it prints
-ends in `#k=` and a secret made for that run: signing (on Windows) works only in windows
-opened with it.
-
-**Updating Electron:** it gets security fixes every few weeks. Change the version and the
-checksums in `packaging/electron.json` (they're in the release's `SHASUMS256.txt`),
-build, test, and release.
-
-**Updating the EU Trusted List:** countries add and withdraw authorities all the time, so
-before a release run `python packaging/update-eu-authorities.py` (it says at the top what
-it needs). It takes a country's list only if its signature is good, and writes
-`packaging/eu-authorities.txt`, whose first lines say the date and the countries whose list
-couldn't be had.
-
-The version comes from `packaging\VERSION`. Bump it before sharing a new
-release, so installed copies show **Update** instead of **Reinstall**.
-
-```
-build.cmd / build.ps1  builds the Windows version into dist\ (see above)
-Start PDF Tool.bat     opens the version just built
-server.py              serves app/ to a browser, for development only (Python standard
-                       library; on Windows it signs through PowerShell and signing.cs)
-desktop/               PDF Tool as a program, around the page (Electron)
-  main.js              windows, the page's files, files opened with PDF Tool, saving
-  preload.js           what the page can ask of main.js
-  helper.js            talks to the Windows helper
-  texts.js             the texts outside the page, in its three languages
-app/                   the web app itself
-  index.html           page structure, dialogs and icons
-  css/styles.css       styling: light and dark, each file's divider colours
-  js/theme.js          applies the chosen appearance before the page is drawn
-  js/main.js           wiring: buttons, keyboard, drag-and-drop of files
-  js/store.js          app state and undo/redo
-  js/actions.js        page-list edits (move, rotate, duplicate…)
-  js/grid.js           the page grid, selection and drag-to-reorder
-  js/sources.js        opening PDFs, images and Word documents (asks for passwords)
-  js/documents.js      Word documents to PDF: through Word or LibreOffice when the
-                       helper has them, else docx-pdf.js
-  js/docx-pdf.js       PDF Tool's own .docx converter: docx-preview lays the document
-                       out, it's split into pages, and drawn into a PDF with pdf-lib
-  js/compress.js       making a PDF fit a maximum size (lossless packing, images
-                       recompressed, or pages as images)
-  js/crypt.js          password-protected PDFs: decrypting them (RC4, AES-128,
-                       AES-256) and protecting them (AES-256)
-  js/render.js         drawing pages and thumbnails
-  js/export.js         building PDFs, page numbers, split plans, images
-  js/forms.js          form fields: reading them, filling them in, and keeping them
-                       working in the PDFs made from their pages
-  js/form-layer.js     the boxes to fill in over a page in the preview
-  js/sign.js           digital signatures: incremental updates, stamp, byte range,
-                       long-term validation data, document timestamp, certification,
-                       signature fields for others
-  js/verify.js         checking signatures: hashes, signature maths, timestamps
-  js/der.js            the ASN.1 reader verify.js uses
-  js/signatures.js     the Signatures panel
-  js/stamp-image.js    the stamp's picture (an image file, or drawn)
-  js/guard.js          the warning before editing a signed PDF
-  js/dialogs.js        Save / Split / Images / Preview dialogs
-  js/desktop.js        the program around the page: files it was opened with, its look,
-                       saving
-  js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
-  js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
-  vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,
-                       docx-preview 0.4.1, @pdf-lib/fontkit 1.1.1 (with one fix, see
-                       its licence file), and in vendor/fonts the Carlito, Caladea
-                       and Liberation fonts and, in vendor/fonts/ui, Archivo, the
-                       app's own typeface (licences in vendor/licenses)
-packaging/
-  helper.cs            PDF Tool Helper.exe: answers signing requests from the app, and
-                       gathers the files selected in the right-click menu
-  signing.cs           lists Windows certificates (incl. DNIe), creates the CMS
-                       signatures, gets timestamps, collects OCSP/CRL validation
-                       data and checks trust and revocation; converts Word
-                       documents through Word or LibreOffice; built into
-                       the helper, and loaded by server.py through PowerShell
-                       when run from source
-  eu-authorities.txt   the authorities on the EU Trusted List, built into the helper;
-                       update-eu-authorities.py writes it
-  installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
-  shell.cs             the right-click menu and the taskbar identity they set up
-  build-unix.sh        builds the macOS and Linux versions
-  check.py             checks that a version just built starts and opens files
-  electron.json        which Electron to use, and its checksums
-  app.manifest         runs without admin rights; DPI aware
-  pdftool.ico, pdftool.icns, icon.png, logo.png
-  VERSION
-```
-
-**Translations:** texts are written in English, in the code and in
-`index.html`. In JavaScript, wrap each in `t('…')`, with `{name}` placeholders
-(`t('Page {n}', { n })`), or in `tn(count, 'one', 'other')` when it depends on
-a number. `app/js/locales/es.js` and `pt-BR.js` map each English text to its
-translation (a pair `[one, other]` for `tn`); a text missing there shows in
-English. Key names are spelled `kbd:` plus the English name (`kbd:Shift`).
-`index.html` is translated when PDF Tool starts, so a new label there only
-needs its entries in the locale files. The Windows programs keep their own
-short tables: `Texts` in `signing.cs` (the helper's messages, in the language
-the app sends with each request) and `Lang` in `installer.cs` (Windows' display
-language). `desktop/texts.js` has the texts around the page.
+How PDF Tool is made, built, tested and translated is in [DEVELOPING.md](DEVELOPING.md), and its look in [DESIGN.md](DESIGN.md).
 
 ## License
 
