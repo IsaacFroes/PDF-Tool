@@ -14,7 +14,7 @@ const newId = (prefix) => `${prefix}${++idCounter}`;
 
 export const state = {
   sources: new Map(), // id -> { id, kind: 'pdf'|'image', name, size, color, ink, ... }
-  pages: [], // [{ id, type: 'pdf'|'image'|'blank', sourceId, index, layout, w, h, rotation, values }]; values: filled-in form fields (see forms.js)
+  pages: [], // [{ id, type: 'pdf'|'image'|'blank', sourceId, index, layout, w, h, rotation, values, erased }]; values: filled-in form fields (see forms.js); erased: what was erased (see erase.js)
   selection: new Set(), // page ids
   anchor: null, // where shift-click ranges start
   cursor: null, // page with keyboard focus

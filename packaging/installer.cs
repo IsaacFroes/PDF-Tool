@@ -10,6 +10,11 @@
 //   Setup.exe      [/quiet] [/dir=<folder>] [/nodesktop] [/nomenu]
 //   Uninstall.exe  [/quiet]
 //
+// PDF Tool updates itself with (see desktop/updates.js)
+//   Setup.exe      /quiet /update /dir=<its folder> [/open]
+// which waits for it to close and never closes it, leaves the desktop shortcut as it is
+// (there or not), and with /open opens PDF Tool afterwards. Later versions must take these too.
+//
 // Versions before 1.7.2 could end up in a folder only administrators can change,
 // such as C:\Program Files (by running setup as administrator). Updating such a
 // copy installs for the current account instead, in the usual folder, and removes
@@ -68,7 +73,7 @@ static class Setup
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        bool quiet = false, desktop = true, menu = WantsMenu(), offscreen = false;
+        bool quiet = false, desktop = true, menu = WantsMenu(), offscreen = false, update = false, open = false;
         string dir = null, screenshot = null, removeOld = null;
         foreach (string arg in args)
         {
@@ -76,6 +81,8 @@ static class Setup
             if (a == "/quiet" || a == "/silent" || a == "/s" || a == "--quiet") quiet = true;
             else if (a == "/nodesktop") desktop = false;
             else if (a == "/nomenu") menu = false;
+            else if (a == "/update") update = true;
+            else if (a == "/open") open = true;
             else if (a.StartsWith("/dir=")) dir = arg.Substring(5).Trim('"');
             else if (a.StartsWith("/removeold=")) removeOld = arg.Substring(11).Trim('"'); // run as administrator by RemoveOldCopy
             else if (a.StartsWith("/screenshot=")) screenshot = arg.Substring(12).Trim('"'); // used by build checks
@@ -96,7 +103,15 @@ static class Setup
             if (quiet)
             {
                 bool removed;
-                Install(target, desktop, menu, null, oldCopy, out removed);
+                try
+                {
+                    Install(target, update ? File.Exists(DesktopShortcut) : desktop, menu, null, oldCopy, update, out removed);
+                }
+                finally
+                {
+                    // Also when it couldn't be updated: the old version is still there.
+                    if (open && !IsRunning(target)) Launch(target);
+                }
                 return 0;
             }
             using (var form = new SetupForm(target, menu, oldCopy))
@@ -122,47 +137,33 @@ static class Setup
 
     /// Install into dir. fileMenu: add PDF Tool to the right-click menu of files. oldCopy: a
     /// copy elsewhere to remove afterwards (see the top of this file), or null; oldRemoved
-    /// says whether it's gone.
-    public static void Install(string dir, bool desktopShortcut, bool fileMenu, Action<int, string> progress, string oldCopy, out bool oldRemoved)
+    /// says whether it's gone. update: PDF Tool is updating itself: wait for it to close.
+    public static void Install(string dir, bool desktopShortcut, bool fileMenu, Action<int, string> progress, string oldCopy, bool update, out bool oldRemoved)
     {
         dir = Normalize(dir);
         oldRemoved = true;
         if (!CanWrite(dir))
             throw new UnauthorizedAccessException(Lang.T("PDF Tool can't be installed in {0}: only administrators can change that folder. Choose a folder of your own, such as {1}.", dir, DefaultDir));
-        Report(progress, 2, Lang.T("Closing PDF Tool if it's open\u2026"));
-        StopRunning(dir);
         Directory.CreateDirectory(dir);
+        RemoveWorkFolders(dir);
 
-        // Remove the previous version's files so nothing stale is left behind.
-        RemoveInstalledFiles(dir);
-
-        var installed = new List<string>();
-        long bytes = 0;
-        using (Stream payload = OpenResource(PayloadResource))
-        using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+        // Everything is unpacked beside the previous version first, and then takes its
+        // place, so that running out of space, say, leaves that one as it was.
+        string fresh = Path.Combine(dir, WorkFolder + Guid.NewGuid().ToString("N"));
+        long bytes;
+        List<string> installed;
+        try
         {
-            long all = 1;
-            foreach (ZipArchiveEntry entry in zip.Entries) all += entry.Length;
-            foreach (ZipArchiveEntry entry in zip.Entries)
-            {
-                string target = Path.GetFullPath(Path.Combine(dir, entry.FullName));
-                if (!IsInside(target, dir)) throw new InvalidDataException(Lang.T("Unexpected file in setup data: {0}", entry.FullName));
-                if (entry.Name.Length == 0)
-                {
-                    Directory.CreateDirectory(target);
-                }
-                else
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    entry.ExtractToFile(target, true);
-                    installed.Add(target.Substring(dir.Length + 1));
-                    bytes += entry.Length;
-                }
-                Report(progress, (int)(5 + bytes * 85 / all), Lang.T("Copying files\u2026"));
-            }
+            installed = Unpack(fresh, progress, out bytes);
+            Report(progress, 90, Lang.T("Closing PDF Tool if it's open\u2026"));
+            if (update) WaitUntilClosed(dir);
+            else StopRunning(dir);
+            Replace(dir, fresh, installed);
         }
-        installed.Add(ManifestName);
-        File.WriteAllLines(Path.Combine(dir, ManifestName), installed.ToArray());
+        finally
+        {
+            RemoveWorkFolders(dir);
+        }
 
         Report(progress, 92, Lang.T("Creating shortcuts\u2026"));
         string exe = Path.Combine(dir, ExeName);
@@ -174,6 +175,155 @@ static class Setup
         FileMenu.Refresh();
 
         Report(progress, 96, Lang.T("Adding PDF Tool to Settings > Apps\u2026"));
+        Register(dir, bytes, fileMenu);
+        if (oldCopy != null && !string.Equals(Normalize(oldCopy), dir, StringComparison.OrdinalIgnoreCase))
+        {
+            Report(progress, 98, Lang.T("Removing the old version…"));
+            oldRemoved = RemoveOldCopy(Normalize(oldCopy));
+        }
+        Report(progress, 100, Lang.T("Done"));
+    }
+
+    // Folders within PDF Tool's, only while it's being installed.
+    const string WorkFolder = ".pdftool-setup-";
+
+    /// Delete the folders installing needs, also those of an installation that was cut short.
+    static void RemoveWorkFolders(string dir)
+    {
+        for (int tries = 0; tries < 8; tries++)
+        {
+            string[] folders = Directory.GetDirectories(dir, WorkFolder + "*");
+            if (folders.Length == 0) return;
+            if (tries > 0) Thread.Sleep(250);
+            foreach (string folder in folders)
+            {
+                try
+                {
+                    Directory.Delete(folder, true);
+                }
+                catch (IOException) { } // in use, such as an uninstaller that's open: next time
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    /// Put the program's files in a new folder. Returns their names, the manifest included.
+    static List<string> Unpack(string folder, Action<int, string> progress, out long bytes)
+    {
+        var names = new List<string>();
+        bytes = 0;
+        Directory.CreateDirectory(folder);
+        using (Stream payload = OpenResource(PayloadResource))
+        using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+        {
+            long all = 1;
+            foreach (ZipArchiveEntry entry in zip.Entries) all += entry.Length;
+            foreach (ZipArchiveEntry entry in zip.Entries)
+            {
+                string target = Path.GetFullPath(Path.Combine(folder, entry.FullName));
+                if (!IsInside(target, folder)) throw new InvalidDataException(Lang.T("Unexpected file in setup data: {0}", entry.FullName));
+                if (entry.Name.Length == 0)
+                {
+                    Directory.CreateDirectory(target);
+                }
+                else
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    entry.ExtractToFile(target, true);
+                    names.Add(target.Substring(folder.Length + 1));
+                    bytes += entry.Length;
+                }
+                Report(progress, (int)(2 + bytes * 88 / all), Lang.T("Copying files\u2026"));
+            }
+        }
+        names.Add(ManifestName);
+        File.WriteAllLines(Path.Combine(folder, ManifestName), names.ToArray());
+        return names;
+    }
+
+    /// Move the new files from their folder into dir, and the previous version's out of it,
+    /// so nothing stale is left behind. If any can't be moved, all go back where they were.
+    static void Replace(string dir, string fresh, List<string> files)
+    {
+        string previous = Path.Combine(dir, WorkFolder + Guid.NewGuid().ToString("N"));
+        var moved = new List<string[]>(); // from, to
+        Action<string, string> move = (from, to) =>
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(to));
+            Move(from, to);
+            moved.Add(new[] { from, to });
+        };
+        List<string> old = InstalledFiles(dir);
+        try
+        {
+            foreach (string name in old)
+                if (File.Exists(Path.Combine(dir, name))) move(Path.Combine(dir, name), Path.Combine(previous, name));
+            foreach (string name in files)
+            {
+                string target = Path.Combine(dir, name);
+                if (File.Exists(target)) move(target, Path.Combine(previous, name)); // there without being in the manifest
+                move(Path.Combine(fresh, name), target);
+            }
+        }
+        catch (Exception)
+        {
+            moved.Reverse();
+            foreach (string[] m in moved)
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(m[0]));
+                    Move(m[1], m[0]);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            throw;
+        }
+        finally
+        {
+            RemoveEmptyFolders(dir, old);
+            RemoveEmptyFolders(dir, files);
+        }
+    }
+
+    /// Antivirus programs hold new files for a moment, so it's tried for a few seconds.
+    static void Move(string from, string to)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            try
+            {
+                File.Move(from, to);
+                return;
+            }
+            catch (IOException)
+            {
+                if (tries == 20) throw;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (tries == 20) throw;
+            }
+            Thread.Sleep(250);
+        }
+    }
+
+    /// Wait for PDF Tool to close. If it's open after a while, the person opened it again,
+    /// and it isn't taken from them: it updates the next time.
+    static void WaitUntilClosed(string dir)
+    {
+        for (int tries = 0; IsRunning(dir); tries++)
+        {
+            if (tries == 40) throw new InvalidOperationException("PDF Tool is open.");
+            Thread.Sleep(250);
+        }
+    }
+
+    /// Add PDF Tool to Settings > Apps.
+    static void Register(string dir, long bytes, bool fileMenu)
+    {
+        string exe = Path.Combine(dir, ExeName);
         using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallKey))
         {
             string uninstaller = Path.Combine(dir, UninstallerName);
@@ -190,12 +340,6 @@ static class Setup
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             key.SetValue("FileMenu", fileMenu ? 1 : 0, RegistryValueKind.DWord);
         }
-        if (oldCopy != null && !string.Equals(Normalize(oldCopy), dir, StringComparison.OrdinalIgnoreCase))
-        {
-            Report(progress, 98, Lang.T("Removing the old version…"));
-            oldRemoved = RemoveOldCopy(Normalize(oldCopy));
-        }
-        Report(progress, 100, Lang.T("Done"));
     }
 
     /// Remove a copy of PDF Tool this account can't change, as an administrator: Windows
@@ -359,21 +503,42 @@ static class Setup
     /// Delete the files listed in the install manifest, then any folders left empty.
     static void RemoveInstalledFiles(string dir)
     {
+        List<string> files = InstalledFiles(dir);
+        foreach (string name in files)
+        {
+            try
+            {
+                File.Delete(Path.Combine(dir, name));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { } // e.g. the running uninstaller
+        }
+        RemoveEmptyFolders(dir, files);
+        RemoveWorkFolders(dir);
+    }
+
+    /// The files the install manifest lists, by their names within dir.
+    static List<string> InstalledFiles(string dir)
+    {
+        var files = new List<string>();
         string manifest = Path.Combine(dir, ManifestName);
-        if (!File.Exists(manifest)) return;
-        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(manifest)) return files;
         foreach (string line in File.ReadAllLines(manifest))
         {
             if (line.Trim().Length == 0) continue;
             string path = Path.GetFullPath(Path.Combine(dir, line.Trim()));
-            if (!IsInside(path, dir)) continue;
-            try
-            {
-                if (File.Exists(path)) File.Delete(path);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { } // e.g. the running uninstaller
-            for (string parent = Path.GetDirectoryName(path); parent.Length > dir.Length; parent = Path.GetDirectoryName(parent))
+            if (IsInside(path, dir)) files.Add(path.Substring(dir.Length + 1));
+        }
+        return files;
+    }
+
+    /// Delete the folders within dir that files were in, where they're empty now.
+    static void RemoveEmptyFolders(string dir, List<string> files)
+    {
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in files)
+        {
+            for (string parent = Path.GetDirectoryName(Path.Combine(dir, name)); parent.Length > dir.Length; parent = Path.GetDirectoryName(parent))
                 folders.Add(parent);
         }
         var deepestFirst = new List<string>(folders);
@@ -757,7 +922,7 @@ sealed class SetupForm : Form
                 {
                     progress.Value = percent;
                     status.Text = message;
-                })), oldCopy, out oldRemoved);
+                })), oldCopy, false, out oldRemoved);
             }
             catch (Exception ex)
             {

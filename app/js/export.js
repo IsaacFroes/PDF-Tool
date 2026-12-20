@@ -3,6 +3,7 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from '../vendor/pdf-lib.esm.min.js';
 import { state } from './store.js';
 import { imageLayout } from './geometry.js';
+import { erasedImage, flattenPage } from './flatten.js';
 import { copyPdfPages, finishForm } from './forms.js';
 import { renderPage } from './render.js';
 import { t } from './i18n.js';
@@ -36,6 +37,7 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
 
     if (copied[i]) {
       const page = out.addPage(copied[i]);
+      if (p.erased) await flattenPage(out, page, p, source);
       page.setRotation(degrees(normAngle(page.getRotation().angle + p.rotation)));
     } else if (p.type === 'pdf') {
       const canvas = await renderPage(p, { scale: RASTER_SCALE });
@@ -44,7 +46,7 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
       page.drawImage(image, { x: 0, y: 0, width: p.w, height: p.h });
       page.setRotation(degrees(p.rotation));
     } else if (p.type === 'image') {
-      let image = embeddedImages.get(source.id);
+      let image = p.erased ? await erasedImage(out, p, source) : embeddedImages.get(source.id);
       if (!image) {
         image = source.embed.format === 'jpg' ? await out.embedJpg(source.embed.bytes) : await out.embedPng(source.embed.bytes);
         embeddedImages.set(source.id, image);

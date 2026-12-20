@@ -26,6 +26,20 @@ dist\SHA256SUMS.txt
 Linux. `.github/workflows/packages.yml` does it on GitHub's machines, and checks there
 that PDF Tool starts.
 
+**Releasing:** installed copies update themselves from the latest release on GitHub
+(`desktop/updates.js`), so what they look for has to be there:
+
+- the tag is `v<version>`, and the release is marked as the latest, not as a pre-release;
+- the files keep the names the builds give them: `PDF-Tool-<version>-` followed by
+  `Setup.exe`, `portable.zip`, `mac-arm64.zip`, `mac-x64.zip`, `linux-x64.deb` and
+  `linux-x64.tar.gz`;
+- one `SHA256SUMS.txt` has the checksums of all of them. A file that isn't in it, or doesn't
+  match it, isn't installed. Upload it with the rest before publishing the release.
+
+On Windows, PDF Tool runs the new version's `Setup.exe /quiet /update /dir=<its folder>` when
+it closes, with `/open` when it has to open again. Setup puts everything back if it can't
+replace a file. Every later version must accept the same options.
+
 **While changing the page:** `python server.py` serves `app` on
 <http://127.0.0.1:8737/>, to try it in a browser without building. The address it prints
 ends in `#k=` and a secret made for that run: signing (on Windows) works only in windows
@@ -53,6 +67,7 @@ desktop/               PDF Tool as a program, around the page (Electron)
   main.js              windows, the page's files, files opened with PDF Tool, saving
   preload.js           what the page can ask of main.js
   helper.js            talks to the Windows helper
+  updates.js           looks for new versions on GitHub, downloads and installs them
   texts.js             the texts outside the page, in its three languages
 app/                   the web app itself
   index.html           page structure, dialogs and icons
@@ -76,6 +91,10 @@ app/                   the web app itself
   js/forms.js          form fields: reading them, filling them in, and keeping them
                        working in the PDFs made from their pages
   js/form-layer.js     the boxes to fill in over a page in the preview
+  js/erase.js          the parts erased of a page: painting them, and what they touch
+  js/eraser.js         the eraser in the preview: box, circle and its size
+  js/flatten.js        an erased page in a saved PDF: a picture of what's left, with
+                       its text still searchable
   js/sign.js           digital signatures: incremental updates, stamp, byte range,
                        long-term validation data, document timestamp, certification,
                        signature fields for others
@@ -87,6 +106,7 @@ app/                   the web app itself
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/desktop.js        the program around the page: files it was opened with, its look,
                        saving
+  js/updates.js        what the sidebar says about new versions
   js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
   js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,

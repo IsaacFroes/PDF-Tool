@@ -1,6 +1,6 @@
 // The Save, Split, Save-as-images and Preview dialogs.
 
-import { state, selectedPages, indexOfPage, commit } from './store.js';
+import { state, selectedPages, indexOfPage, pageById, commit, subscribe, undo, redo } from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
 import {
@@ -8,8 +8,9 @@ import {
   addSignatureFields, signatureStamps, DEFAULT_TSA, stampItems, stampLayout, stampSvg, defaultSpot, fitSpot, spotBeside, spotCovers, STAMP_DEFAULTS, STAMP_SIZE,
   stampLanguage,
 } from './sign.js';
-import { allValues, copiedField, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
+import { allValues, annotsLeft, copiedField, fieldBoxes, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
 import { formLayer, updateLayer } from './form-layer.js';
+import { eraserCanvas, eraserKey, eraserPage, erasing, setErasing } from './eraser.js';
 import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
@@ -259,7 +260,7 @@ function unchangedSource(pages, { pageNumbers, title, author } = {}) {
   if (!pages.length || pageNumbers || title || author) return null;
   const source = state.sources.get(pages[0].sourceId);
   if (source?.kind !== 'pdf' || source.raster || !source.file || pages.length !== source.pageCount) return null;
-  const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0);
+  const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0 && !p.erased);
   // A form with fields missing from its list is put right in a new PDF, as programs
   // that repair it when opening it would break a certification made on top.
   if (source.form?.loose && !source.signatures.count) return null;
@@ -1701,6 +1702,7 @@ imgForm.addEventListener('submit', async (e) => {
 
 const pv = {
   dlg: $('#dlg-preview'),
+  stage: $('#pv-stage'),
   wrap: $('#pv-wrap'),
   title: $('#pv-title'),
   sub: $('#pv-sub'),
@@ -1712,16 +1714,34 @@ const PREVIEW_ZOOM = 2; // at most, when showing the page as wide as the window
 let previewZoomed = false;
 let previewId = null;
 let previewToken = 0;
+let previewPages = null; // the page list it was last drawn from
 
-export function openPreview(id) {
+/** erase: start with the eraser. */
+export function openPreview(id, { erase = false } = {}) {
   previewId = id;
   if (!pv.dlg.open) {
     setPreviewZoom(false);
     pv.wrap.replaceChildren();
     pv.dlg.showModal();
   }
+  if (erase) setErasing(true);
   renderPreview();
 }
+
+/** Change the pages without having the preview drawn again for it. */
+function quietly(change) {
+  previewPages = null;
+  try {
+    return change();
+  } finally {
+    previewPages = state.pages;
+  }
+}
+
+// The pages can also change under it: undone, or put back after a warning (guard.js).
+subscribe(() => {
+  if (pv.dlg.open && previewPages && previewPages !== state.pages) renderPreview();
+});
 
 function describePage(page) {
   const turned = page.rotation ? t('rotated {deg}°', { deg: page.rotation }) : '';
@@ -1739,6 +1759,7 @@ async function renderPreview() {
     pv.dlg.close();
     return;
   }
+  previewPages = state.pages;
   const page = state.pages[i];
   pv.title.textContent = t('Page {n} of {total}', { n: i + 1, total: state.pages.length });
   pv.sub.textContent = describePage(page);
@@ -1746,6 +1767,7 @@ async function renderPreview() {
   pv.next.disabled = i === state.pages.length - 1;
 
   const token = ++previewToken;
+  eraserPage(null);
   const box = pv.wrap.getBoundingClientRect();
   const [vw, vh] = visualSize(page);
   const whole = Math.min(box.width / vw, box.height / vh);
@@ -1758,14 +1780,14 @@ async function renderPreview() {
     return canvas;
   };
   try {
-    const [canvas, fields] = await Promise.all([draw(), fieldsToFill(page)]);
+    const source = state.sources.get(page.sourceId);
+    const [canvas, fields, boxes] = await Promise.all([draw(), fieldsToFill(page), page.type === 'pdf' ? fieldBoxes(source, page.index) : []]);
     if (token !== previewToken) return;
     const sheet = document.createElement('div');
     sheet.className = 'pv-sheet';
     sheet.append(canvas);
     if (fields.length) {
       pv.sub.textContent = [describePage(page), describeFields(fields)].filter(Boolean).join(' · ');
-      const source = state.sources.get(page.sourceId);
       const pdfPage = await source.pdf.getPage(page.index + 1);
       if (token !== previewToken) return;
       const viewport = pdfPage.getViewport({ scale: fit, rotation: normAngle(pdfPage.rotate + page.rotation) });
@@ -1780,8 +1802,33 @@ async function renderPreview() {
       sheet.append(layer);
     }
     pv.wrap.replaceChildren(sheet);
+    // What had the focus may be gone, such as a field of another page: the keys need it here.
+    if (document.activeElement === document.body) pv.stage.focus({ preventScroll: true });
+    eraserPage(page, sheet, {
+      fields: boxes,
+      redraw: renderPreview,
+      onErased: (change) => {
+        quietly(change);
+        if (page.type === 'pdf') showUnderFields(page.id, sheet, draw, () => token === previewToken);
+      },
+    });
   } catch (err) {
     if (token === previewToken) reportError(t('Couldn’t show this page'), err);
+  }
+}
+
+/** Draw the page again if something was just erased under its form fields: the eraser leaves them out of what it paints. */
+async function showUnderFields(id, sheet, draw, current) {
+  try {
+    const page = pageById(id);
+    if (!(await annotsLeft(state.sources.get(page.sourceId), page)).fields) return;
+    const canvas = await draw();
+    // More may have been erased meanwhile, which draws it again.
+    if (!current() || pageById(id)?.erased !== page.erased) return;
+    sheet.querySelector('canvas').replaceWith(canvas);
+    eraserCanvas();
+  } catch (err) {
+    if (current()) reportError(t('Couldn’t show this page'), err);
   }
 }
 
@@ -1810,7 +1857,7 @@ function fillIn(field, value, { page, fields, sheet, layer, draw, current }) {
       const before = state.pages;
       const after = await withFieldValue(before, page.id, field, value);
       if (state.pages !== before) throw new Error(t('The pages changed meanwhile. Try again.'));
-      commit(after);
+      quietly(() => commit(after));
       if (!current()) return;
       updateLayer(layer, after[indexOfPage(page.id)], fields);
       const canvas = await draw();
@@ -1842,14 +1889,14 @@ function previewStep(delta) {
 }
 
 function previewRotate(delta) {
-  actions.rotate(delta, [previewId]);
+  quietly(() => actions.rotate(delta, [previewId]));
   renderPreview();
 }
 
 function previewDelete() {
   const i = indexOfPage(previewId);
   const neighbour = state.pages[i + 1] ?? state.pages[i - 1];
-  actions.remove([previewId]);
+  quietly(() => actions.remove([previewId]));
   if (!neighbour) {
     pv.dlg.close();
     return;
@@ -1858,20 +1905,39 @@ function previewDelete() {
   renderPreview();
 }
 
+/** The eraser's bar takes room from the page, so it's drawn again to fit. */
+function previewErase(on) {
+  setErasing(on);
+  renderPreview();
+}
+
 pv.prev.addEventListener('click', () => previewStep(-1));
 pv.next.addEventListener('click', () => previewStep(1));
 $('#pv-rotl').addEventListener('click', () => previewRotate(-90));
 $('#pv-rotr').addEventListener('click', () => previewRotate(90));
 pv.zoom.addEventListener('click', previewZoom);
+$('#pv-erase').addEventListener('click', () => previewErase(!erasing()));
+$('#eraser-done').addEventListener('click', () => previewErase(false));
 $('#pv-delete').addEventListener('click', previewDelete);
 $('#pv-close').addEventListener('click', () => pv.dlg.close());
 pv.dlg.addEventListener('click', (e) => {
+  if (erasing()) return; // a box can end outside the page
   if (e.target === pv.dlg || e.target.id === 'pv-stage' || e.target === pv.wrap) pv.dlg.close();
 });
 pv.dlg.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  const slider = e.target.closest('input[type="range"]');
+  if (e.target.closest('input, select, textarea') && !slider) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
+  if (slider && /^(Arrow|Page|Home|End)/.test(key)) return;
+  if (e.ctrlKey || e.metaKey) {
+    if (key === 'z') e.shiftKey ? redo() : undo();
+    else if (key === 'y') redo();
+    else return;
+  } else if (e.altKey) return;
+  else if (erasing() && eraserKey(key)) {
+    if (!erasing()) renderPreview();
+  } else if (key === 'e') previewErase(!erasing());
+  else if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
   else if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') previewStep(1);
   else if (key === 'r') previewRotate(e.shiftKey ? -90 : 90);
   else if (key === 'l') previewRotate(-90);
@@ -1882,6 +1948,8 @@ pv.dlg.addEventListener('keydown', (e) => {
 });
 pv.dlg.addEventListener('close', () => {
   previewToken++;
+  setErasing(false);
+  eraserPage(null);
   pv.wrap.replaceChildren();
 });
 let resizeTimer;

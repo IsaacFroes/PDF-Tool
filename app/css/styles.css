@@ -242,6 +242,8 @@ a { color: var(--select); text-underline-offset: 2px; }
 .sidebar h2 { font-size: 12.5px; font-stretch: 78%; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: var(--text-3); }
 .hint { margin: 0; color: var(--text-3); font-size: 12.5px; }
 .settings { display: grid; gap: 10px; }
+.update-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-top: 6px; }
+.update-row .btn { flex: none; }
 .sidebar-toggle, .scrim { display: none; }
 
 .workspace {
@@ -1139,6 +1141,55 @@ body.asking .busy { visibility: hidden; }
 .preview-tools { display: flex; gap: 4px; }
 .preview .icon-btn { color: #d4d6db; }
 .preview .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); color: #fff; }
+
+/* The eraser: its bar, over the dark surroundings of the page, and what follows the mouse on the page */
+.eraser-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  margin: 0 16px 12px;
+  padding: 8px 8px 8px 10px;
+  border-radius: var(--radius);
+  background: #2c2f36;
+  color: #f1f0ec;
+}
+.eraser-bar[hidden] { display: none; }
+.eraser-shapes { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-sm); background: #1d1f24; }
+.eraser-shapes button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #d4d6db;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.eraser-shapes button:hover { color: #fff; }
+.eraser-shapes button[aria-pressed="true"] { background: #f1f0ec; color: #1d1f24; }
+.eraser-shapes button:focus-visible { outline: 2px solid #8db0ea; outline-offset: 2px; }
+.eraser-shapes .icon { width: 16px; height: 16px; }
+.eraser-size { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.eraser-size[hidden] { display: none; }
+.eraser-size input { width: 150px; accent-color: #8db0ea; color-scheme: dark; }
+.eraser-hint { flex: 1 1 260px; margin: 0; max-width: 78ch; font-size: 12.5px; color: #b9bcc3; }
+.eraser-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.eraser-end .btn { margin-left: 6px; }
+.preview .icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
+.eraser-layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; }
+.eraser-layer.circle { cursor: none; }
+.eraser-layer.nothing { cursor: default; }
+.eraser-layer.nothing .eraser-cursor { display: none; }
+/* Dark with a light edge, so it shows on any page. */
+.eraser-cursor { position: absolute; pointer-events: none; border: 1.5px solid #1d1f24; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85), inset 0 0 0 1px rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.45); }
+.eraser-cursor[hidden] { display: none; }
+.eraser-layer.circle .eraser-cursor { border-radius: 50%; }
+
 .preview-stage {
   flex: 1;
   min-height: 0;

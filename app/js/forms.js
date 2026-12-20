@@ -17,6 +17,8 @@ import {
 } from '../vendor/pdf-lib.esm.min.js';
 import './pdf-lib-fix.js';
 import { loadUnlocked } from './crypt.js';
+import { touches } from './erase.js';
+import { openPdf } from './pdfjs.js';
 import { isSignatureField, updatePdf, viewRect } from './sign.js';
 import { state } from './store.js';
 
@@ -101,7 +103,7 @@ async function readFields(source, index) {
   const page = await source.pdf.getPage(index + 1);
   const fields = [];
   for (const a of await page.getAnnotations()) {
-    if (a.subtype !== 'Widget' || a.annotationFlags & (FLAG.hidden | FLAG.noView) || !/^\d+R\d*$/.test(a.id)) continue;
+    if (a.subtype !== 'Widget' || a.annotationFlags & (FLAG.hidden | FLAG.noView) || !isName(a.id)) continue;
     const kind =
       a.fieldType === 'Sig' ? 'signature' :
       a.fieldType === 'Tx' ? 'text' :
@@ -139,8 +141,10 @@ async function readFields(source, index) {
 /** Whether someone has signed in a signature field. pdf.js doesn't say: its value there is always null. */
 function isSigned(source, annotation) {
   const dict = source.lib?.context.lookup(refOf(annotation.id));
-  return dict instanceof PDFDict && inherited(dict, 'V') instanceof PDFDict;
+  return dict instanceof PDFDict && isSignedField(dict);
 }
+
+const isSignedField = (dict) => isSignatureField(dict) && inherited(dict, 'V') instanceof PDFDict;
 
 /** What identifies a widget's field: the field itself, as names can be repeated. */
 function fieldKey(source, annotation) {
@@ -148,6 +152,119 @@ function fieldKey(source, annotation) {
   const ref = refOf(annotation.id);
   const dict = source.lib.context.lookup(ref);
   return dict instanceof PDFDict ? String(terminalField(dict, ref).ref) : annotation.id;
+}
+
+// ---- Where something was erased ----
+
+const left = new WeakMap(); // page -> Promise of what's left of it
+
+/**
+ * What's left of a page's annotations (form fields, links, comments…) where parts
+ * of it were erased: { positions: in its list, hidden: pdf.js's names of them, to leave
+ * them out of the page's picture, fields: the names of its fields if something was
+ * erased under any of them, or else null, rects: where they are, in a PDF whose pages
+ * were added as images }. Fields aren't erased: they stay over the
+ * page, with their values. Anything else that was erased even in part is gone as such:
+ * what's still to be seen of it is in the picture.
+ */
+export function annotsLeft(source, page) {
+  if (!left.has(page)) left.set(page, findAnnotsLeft(source, page));
+  return left.get(page);
+}
+
+async function findAnnotsLeft(source, page) {
+  const pdfPage = await source.pdf.getPage(page.index + 1);
+  const viewport = pdfPage.getViewport({ scale: 1 });
+  if (!source.lib) {
+    const fields = (await pdfPage.getAnnotations()).filter((a) => a.subtype === 'Widget' && a.fieldType !== 'Sig' && isName(a.id));
+    const touched = fields.some((a) => touches(page.erased, boxOf(viewport, a.rect)));
+    return { positions: new Set(), hidden: [], fields: touched ? fields.map((a) => a.id) : null, rects: fields.map((a) => a.rect) };
+  }
+  const annots = source.lib.getPage(page.index).node.lookup(N('Annots'));
+  const all = array(annots).flatMap((value, position) => {
+    const dict = annots.lookup(position);
+    if (!(dict instanceof PDFDict)) return [];
+    const type = dict.lookup(N('Subtype'));
+    const ref = value instanceof PDFRef ? value : null;
+    const field = isWidget(dict) && !isSignedField(dict); // of a signature, only its look can be kept
+    const touched = type !== N('Popup') && rectTouched(page, viewport, dict);
+    // pdf.js can't leave out what has no name, other than links, which it doesn't draw.
+    const gone = !field && (touched || (!ref && type !== N('Link') && type !== N('Popup')));
+    return [{ position, dict, ref, type, field, touched, gone }];
+  });
+  // What belongs to something that's gone goes too: a comment's window, the answers to it.
+  const goneRefs = new Set(all.filter((a) => a.gone).map((a) => a.ref));
+  for (let before = -1; before !== goneRefs.size; ) {
+    before = goneRefs.size;
+    for (const a of all) {
+      const of = [a.dict.get(N('IRT')), a.type === N('Popup') && a.dict.get(N('Parent'))].filter((ref) => ref instanceof PDFRef);
+      const owner = a.type === N('Popup') && all.some((b) => b.gone && a.ref && b.dict.get(N('Popup')) === a.ref);
+      if (!a.gone && (owner || of.some((ref) => goneRefs.has(ref)))) a.gone = true;
+      if (a.gone && a.ref) goneRefs.add(a.ref);
+    }
+  }
+  const stay = all.filter((a) => !a.gone);
+  const fields = all.filter((a) => a.field);
+  const names = (some) => some.flatMap((a) => (a.ref ? [idOf(a.ref)] : []));
+  return { positions: new Set(stay.map((a) => a.position)), hidden: names(stay), fields: fields.some((a) => a.touched) ? names(fields) : null };
+}
+
+function rectTouched(page, viewport, dict) {
+  const rect = array(dict.lookup(N('Rect'))).map((value, i) => number(dict.lookup(N('Rect')).lookup(i)));
+  return rect.length !== 4 || touches(page.erased, boxOf(viewport, rect));
+}
+
+function boxOf(viewport, rect) {
+  const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(rect);
+  return { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+}
+
+/** Where a page's fields are (see pageFields), as boxes like those erased on it. */
+export async function fieldBoxes(source, index) {
+  const viewport = (await source.pdf.getPage(index + 1)).getViewport({ scale: 1 });
+  return (await pageFields(source, index)).map((field) => boxOf(viewport, field.rect));
+}
+
+/**
+ * Draw the fields of a page, with values, on a canvas with the rest of it. They can't
+ * be drawn by themselves from the PDF they're in, so it's from one with nothing else.
+ */
+export async function drawFields(source, index, values, canvasContext, viewport, annotationMode) {
+  const { pdf, pages, names } = await (source.fieldsAlone ??= takeFields(source));
+  const page = await pdf.getPage(pages.indexOf(index) + 1);
+  const own = {};
+  for (const id in values) if (names.has(id)) own[names.get(id)] = values[id];
+  await withValues(pdf, own, () => page.render({ canvasContext, viewport, annotationMode, background: 'rgba(0, 0, 0, 0)' })).promise;
+  page.cleanup();
+}
+
+/** A PDF with nothing but the fields of another: { pdf: pdf.js's, pages: the index each page had, names: new ones by old }. */
+async function takeFields(source) {
+  await source.lib.flush();
+  const doc = await PDFDocument.create();
+  const copier = PDFObjectCopier.for(source.lib.context, doc.context);
+  const originals = source.lib.getPages();
+  for (const page of originals) copier.traversedObjects.set(page.ref, PDFNull);
+  const pages = [];
+  const names = new Map();
+  originals.forEach((original, index) => {
+    const widgets = widgetsOf(original).filter(({ dict }) => !isSignedField(dict));
+    if (!widgets.length) return;
+    const annots = widgets.map(({ dict, ref }) => {
+      const copy = copier.copy(ref ?? dict);
+      if (ref) names.set(idOf(ref), idOf(copy));
+      return copy;
+    });
+    pages.push(index);
+    doc.addPage().node.set(N('Annots'), doc.context.obj(annots));
+  });
+  const form = doc.context.obj({ Fields: [] });
+  for (const key of ['DR', 'DA', 'Q', 'NeedAppearances']) {
+    const value = acroForm(source.lib)?.get(N(key));
+    if (value) form.set(N(key), copier.copy(value));
+  }
+  doc.catalog.set(N('AcroForm'), form);
+  return { pdf: await openPdf(await doc.save(), () => null), pages, names };
 }
 
 // ---- Values ----
@@ -304,6 +421,7 @@ export async function copyPdfPages(out, pages, { stamps = true } = {}) {
     // bringing a hidden copy of it along.
     const copier = PDFObjectCopier.for(source.lib.context, out.context);
     for (const page of originals) copier.traversedObjects.set(page.ref, PDFNull);
+    await dropErased(copier, source, positions.map((position) => pages[position]));
     const refs = new Map(positions.map((position) => [position, out.context.nextRef()]));
     for (const position of positions.toReversed()) copier.traversedObjects.set(originals[pages[position].index].ref, refs.get(position));
 
@@ -313,7 +431,15 @@ export async function copyPdfPages(out, pages, { stamps = true } = {}) {
       const leaf = copier.copy(original.node);
       out.context.assign(refs.get(position), leaf);
       copied[position] = PDFPage.of(leaf, refs.get(position), out);
-      if (!widgetsOf(original).length) continue;
+      const hasFields = widgetsOf(original).length > 0;
+      const annots = leaf.lookup(N('Annots'));
+      if (pages[position].erased && annots instanceof PDFArray) {
+        const { positions: stay } = await annotsLeft(source, pages[position]);
+        const some = annots.asArray().map((annot, i) => (stay.has(i) ? annot : PDFNull));
+        // addPage() goes through them along with the original's, so there each keeps its position.
+        leaf.set(N('Annots'), out.context.obj(hasFields ? some : some.filter((annot) => annot !== PDFNull)));
+      }
+      if (!hasFields) continue;
       const copy = copies.get(pages[position]);
       if (!groups.has(copy)) groups.set(copy, []);
       groups.get(copy).push(position);
@@ -336,6 +462,21 @@ export async function copyPdfPages(out, pages, { stamps = true } = {}) {
   }
   form.finish();
   return copied;
+}
+
+/**
+ * Have the copier put nothing where something else points to an annotation that was
+ * erased, which would bring it along. Not one that stays on another copy of its page.
+ */
+async function dropErased(copier, source, pages) {
+  const stay = new Set();
+  const gone = new Set();
+  for (const page of pages) {
+    const annots = source.lib.getPage(page.index).node.lookup(N('Annots'));
+    const positions = page.erased ? (await annotsLeft(source, page)).positions : null;
+    array(annots).forEach((value, i) => value instanceof PDFRef && (!positions || positions.has(i) ? stay : gone).add(value));
+  }
+  for (const ref of gone) if (!stay.has(ref)) copier.traversedObjects.set(ref, PDFNull);
 }
 
 /** Builds a new document's list of fields from the widgets on the pages copied into it. */
@@ -398,6 +539,7 @@ class FormBuilder {
     const kept = [];
     for (let i = 0; i < annots.size(); i++) {
       const annot = annots.lookup(i);
+      if (annots.get(i) === PDFNull) continue; // erased
       if (!isWidget(annot)) {
         kept.push(annots.get(i));
         continue;
@@ -423,7 +565,7 @@ class FormBuilder {
   addWidget(copy, annot, pageRef, from, position, typed) {
     const { context } = this;
     const signature = isSignatureField(annot);
-    if (signature && inherited(annot, 'V') instanceof PDFDict) return this.stamps ? this.addStamp(annot, pageRef) : null;
+    if (isSignedField(annot)) return this.stamps ? this.addStamp(annot, pageRef) : null;
 
     // Always a copy: the same widget can be on several of the new pages.
     const dict = annot.clone(context);
@@ -573,6 +715,7 @@ const isWidget = (annot) => annot instanceof PDFDict && annot.lookup(N('Subtype'
 
 /** pdf.js's name for an object: '12R', or '12R1' for another generation than 0. */
 const idOf = (ref) => `${ref.objectNumber}R${ref.generationNumber || ''}`;
+const isName = (id) => /^\d+R\d*$/.test(id);
 const refOf = (id) => PDFRef.of(...id.split('R').map(Number));
 
 /** The widgets on a page: [{ dict, ref }], ref null for one that isn't an object of its own. */

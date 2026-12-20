@@ -1,6 +1,7 @@
 // Edits to the page list. Each one is a single undoable step.
 
 import { state, commit, setSelection, makeBlankPage, makeImagePage, copyPage } from './store.js';
+import { movedMarks } from './erase.js';
 import { PAGE_SIZES, visualSize } from './geometry.js';
 import { clamp, normAngle } from './util.js';
 
@@ -24,6 +25,11 @@ export function rotate(delta, ids) {
   const target = targetSet(ids);
   if (!target.size) return;
   commit(state.pages.map((p) => (target.has(p.id) ? { ...p, rotation: normAngle(p.rotation + delta) } : p)));
+}
+
+/** Erase part of a page. mark: see erase.js. */
+export function erase(id, mark) {
+  commit(state.pages.map((p) => (p.id === id ? { ...p, erased: [...(p.erased ?? []), mark] } : p)));
 }
 
 export function remove(ids) {
@@ -109,8 +115,9 @@ export function setImageLayout(layout, ids) {
   const out = state.pages.map((p) => {
     if (!target.has(p.id) || p.type !== 'image') return p;
     changed++;
-    const { w, h } = makeImagePage(state.sources.get(p.sourceId), layout);
-    return { ...p, layout, w, h };
+    const source = state.sources.get(p.sourceId);
+    const { w, h } = makeImagePage(source, layout);
+    return { ...p, layout, w, h, ...(p.erased ? { erased: movedMarks(p.erased, source, p.layout, layout) } : {}) };
   });
   if (changed) commit(out);
   return changed;

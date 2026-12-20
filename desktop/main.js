@@ -6,6 +6,7 @@
 //
 // The page runs in Chromium's sandbox, without Node, and can't reach the network: it
 // only gets what answer() gives it, and only writes to places chosen in the system's dialogs.
+// Looking for new versions is done here, apart from it (updates.js).
 
 'use strict';
 
@@ -18,6 +19,7 @@ const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { Helper } = require('./helper.js');
 const { texts } = require('./texts.js');
+const { Updates } = require('./updates.js');
 
 const ORIGIN = 'app://pdftool';
 const PACKAGED = path.join(__dirname, 'www');
@@ -76,6 +78,7 @@ function start() {
   ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !/^(app|blob|data|devtools):/.test(details.url) }));
   if (given.length) openFiles(given);
   else openWindow();
+  updates.start();
 }
 
 /** The files named in a command line. --files=<list> names a text file with one path a line. */
@@ -252,6 +255,23 @@ async function sign(request, action) {
   return new Response(json, { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
 }
 
+// ---- New versions ----
+
+const updates = new Updates();
+updates.on('change', (state) => {
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send('updates', state);
+});
+app.on('will-quit', () => updates.install());
+
+ipcMain.handle('updates-state', (event) => (isOurs(event) && updates.possible ? updates.state : null));
+ipcMain.on('updates-do', (event, action, value) => {
+  if (!isOurs(event) || !updates.possible) return;
+  if (action === 'check') updates.check(true);
+  else if (action === 'download') updates.saveToDownloads();
+  else if (action === 'restart') updates.restart();
+  else if (action === 'automatic') updates.setAutomatic(value === true);
+});
+
 // ---- Windows ----
 
 const PLACE_FILE = path.join(app.getPath('userData'), 'window.json');
@@ -322,6 +342,7 @@ function openWindow(batch = null) {
     // A window put beside another and left there says nothing about where the next one goes.
     if (!beside || win.isMaximized() || !sameBounds(win.getNormalBounds(), start)) savePlace(win);
   });
+  win.on('session-end', () => updates.leave());
   const { id } = contents;
   win.on('closed', () => {
     const left = waiting.get(id);
@@ -347,6 +368,7 @@ function openWindow(batch = null) {
       noLink: true,
     });
     if (answer === 0) event.preventDefault(); // close it all the same
+    else updates.stay();
   });
   contents.on('context-menu', (event, params) => {
     const t = texts(language);

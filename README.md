@@ -15,6 +15,8 @@ Free and open source. No account. Your files are never uploaded.</p>
 - **Rotate, delete and duplicate** pages, or add blank ones. Everything can be undone.
 - **Split** a PDF into several, or save only the pages you pick.
 - **Fill in forms**, which stay editable in the PDF you save.
+- **Erase** part of a page, such as a name or an account number: it's left out of the PDF
+  you save, not just covered.
 - **Sign** with your digital certificate or an ID card such as the Spanish DNIe, and
   **check** the signatures in PDFs you receive.
 - **Make a PDF smaller** to fit an upload limit, or **protect it with a password**.
@@ -39,9 +41,11 @@ browser, Word or anything else has to be installed.
 > **"Windows protected your PC"?** PDF Tool isn't code-signed, so Windows SmartScreen
 > may warn you the first time. Click **More info**, then **Run anyway**.
 
-To update, run the new version's setup the same way. To use PDF Tool without installing
-it, download `PDF-Tool-<version>-portable.zip` instead, unzip it anywhere (a USB stick
-works too) and run `PDF Tool.exe` in the `PDF Tool` folder.
+PDF Tool then keeps itself up to date: it downloads new versions and installs them when you
+close it (version 3.0.0 and earlier don't, so run the new version's setup once).
+
+To use PDF Tool without installing it, download `PDF-Tool-<version>-portable.zip` instead,
+unzip it anywhere (a USB stick works too) and run `PDF Tool.exe` in the `PDF Tool` folder.
 
 <details>
 <summary>Uninstalling, older copies, and installing from a script</summary>
@@ -88,6 +92,13 @@ sudo apt install ./PDF-Tool-<version>-linux-x64.deb
 
 On others, extract `PDF-Tool-<version>-linux-x64.tar.gz` and run `pdf-tool` in the
 `PDF Tool` folder.
+
+### New versions
+
+PDF Tool looks for a new version on GitHub once a day. Installed on Windows, it updates
+itself. On macOS, on Linux and in the portable version it tells you there's one, and
+**Download** puts it in your downloads, to install like the first time. To check at once, or
+to switch this off, see **Updates** at the bottom of the sidebar.
 
 ## How to use it
 
@@ -144,6 +155,20 @@ Both are in the **Save PDF** dialog:
 
 <br clear="right">
 
+### Erase part of a page
+
+1. Double-click the page, then click the eraser at the top (or press **E**).
+2. Choose **Box** and drag over what you want to erase, or **Circle** and click or drag with
+   it like a rubber. The slider, or **+** and **−**, changes the circle's size.
+3. Click **Done**, then **Save PDF**. Ctrl+Z takes back the last thing erased.
+
+What you erase isn't in the PDF you save, so nobody can uncover it there. For that, the page
+is saved as a picture. The rest of its text can still be searched and copied, except for any
+piece of text the eraser touched, which is left out whole. Your original file doesn't change.
+
+Form fields stay where they are, with what's typed in them, and keep working. To remove what's
+in one, clear it.
+
 ### Split a PDF, or save some of its pages
 
 Click **Split** and choose how: every few pages, ranges such as `1-3, 4, 5-`, or before
@@ -174,6 +199,7 @@ those on the EU Trusted List.
 | **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. On Windows, if Microsoft Word or LibreOffice happens to be installed, it has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
+| **Erase part of a page** | Right-click a page and choose **Erase part of the page…**, or press E in the preview. B erases with a box and C with a circle, whose size changes with + and −. Comments and links the eraser touches go too. Form fields always stay, and can still be filled in and signed in. |
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |
 | **Page numbers** | In the **Save PDF** dialog: format, position, starting number and size. |
@@ -187,6 +213,7 @@ those on the EU Trusted List.
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. |
 | **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
 | **Light or dark** | PDF Tool follows your system's light or dark mode. Choose one under **Appearance** at the bottom of the sidebar. |
+| **Updates** | PDF Tool looks for a new version once a day. Under **Updates**, at the bottom of the sidebar, you can check at once, or choose **Off**. |
 
 Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes the thumbnails.
 
@@ -197,10 +224,15 @@ Press **?** in the app for every keyboard shortcut. Ctrl + mouse wheel resizes t
 <details>
 <summary><b>Are my files uploaded anywhere?</b></summary>
 
-No. Everything happens on your computer, and PDF Tool works without internet. Only
-signing and checking signatures go online, to ask the certificates' issuers and a
-timestamp service. They receive certificate numbers and a fingerprint of the signature,
-never the document.
+No. Everything happens on your computer, and PDF Tool works without internet. It goes
+online only for two things:
+
+- **Signing and checking signatures**, to ask the certificates' issuers and a timestamp
+  service. They receive certificate numbers and a fingerprint of the signature, never the
+  document.
+- **New versions**: once a day it asks GitHub whether there's one. GitHub sees your internet
+  address, as with any web page you open, and nothing about you or your files is sent.
+  Choose **Off** under **Updates**, at the bottom of the sidebar, to stop it.
 
 </details>
 
@@ -224,10 +256,10 @@ password can't be recovered.
 
 A signature covers the document exactly as it was signed. You can sign a signed PDF
 again, fill in its forms or save it with the same password, and its signatures stay
-valid. Reordering, rotating, deleting or adding pages, page numbers, or adding, changing
-or removing its password make a new PDF, which can't carry the signatures of the
-original. PDF Tool tells you as soon as you change the pages of a signed PDF, and
-**Undo it** reverts the change.
+valid. Reordering, rotating, deleting or adding pages, erasing part of one, page numbers,
+or adding, changing or removing its password make a new PDF, which can't carry the
+signatures of the original. PDF Tool tells you as soon as you change the pages of a signed
+PDF, and **Undo it** reverts the change.
 
 A signed PDF kept as it is can't be made smaller either, as that would break its
 signatures.
@@ -365,9 +397,9 @@ PDF's password.
   update) and they all stay valid. The Save dialog says when that's the case. A
   stamp placed where it would cover another one moves beside it, unless you
   put it there yourself.
-- Any other change (reordering, rotating, deleting or adding pages, page
-  numbers, new properties) makes a new PDF, which can't carry the signatures of
-  the original. PDF Tool warns you as soon as you change the pages of a signed
+- Any other change (reordering, rotating, deleting or adding pages, erasing
+  part of one, page numbers, new properties) makes a new PDF, which can't carry
+  the signatures of the original. PDF Tool warns you as soon as you change the pages of a signed
   PDF (once per file; **Undo it** reverts the change), when you open one, and
   before signing. Saving a signed PDF without changes keeps it exactly as it
   is.

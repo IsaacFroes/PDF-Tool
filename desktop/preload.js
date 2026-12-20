@@ -13,4 +13,13 @@ contextBridge.exposeInMainWorld('pdftoolDesktop', {
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   /** Tell it the app's language and appearance: { language, theme }. */
   setLook: (look) => ipcRenderer.send('look', look),
+  /** New versions of PDF Tool (see updates.js for the state). */
+  updates: {
+    state: () => ipcRenderer.invoke('updates-state'),
+    onChange: (listener) => void ipcRenderer.on('updates', (event, state) => listener(state)),
+    check: () => ipcRenderer.send('updates-do', 'check'),
+    download: () => ipcRenderer.send('updates-do', 'download'),
+    restart: () => ipcRenderer.send('updates-do', 'restart'),
+    setAutomatic: (on) => ipcRenderer.send('updates-do', 'automatic', on),
+  },
 });
