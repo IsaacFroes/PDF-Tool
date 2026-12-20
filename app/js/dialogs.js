@@ -12,7 +12,7 @@ import {
 } from './sign.js';
 import { allValues, annotsLeft, copiedField, fieldBoxes, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
 import { formLayer, isTyping, updateLayer } from './form-layer.js';
-import { eraserCanvas, eraserKey, eraserPage, erasing, setErasing } from './eraser.js';
+import { eraserCanvas, eraserHint, eraserKey, eraserPage, erasing, setErasing } from './eraser.js';
 import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
@@ -1716,6 +1716,7 @@ const PREVIEW_ZOOM = 2; // at most, when showing the page as wide as the window
 let previewZoomed = false;
 let previewId = null;
 let previewToken = 0;
+let previewRoom = ''; // the size of the room it was last drawn to fit in
 let previewPages = null; // the page list it was last drawn from
 let previewDeleted = null; // { id, pages: the page list since }: the page just deleted from it
 
@@ -1777,6 +1778,8 @@ function describePage(page) {
   return [what, turned].filter(Boolean).join(' · ');
 }
 
+const roomOf = ({ width, height }) => `${width} × ${height}`;
+
 async function renderPreview() {
   const i = indexOfPage(previewId);
   if (i < 0) {
@@ -1793,7 +1796,9 @@ async function renderPreview() {
 
   const token = ++previewToken;
   eraserPage(null);
+  eraserHint(page);
   const box = pv.wrap.getBoundingClientRect();
+  previewRoom = roomOf(box);
   const [vw, vh] = visualSize(page);
   const whole = Math.min(box.width / vw, box.height / vh);
   const fit = Math.max(0.05, previewZoomed ? Math.max(whole, Math.min(PREVIEW_ZOOM, (box.width - 24) / vw)) : whole);
@@ -1932,19 +1937,13 @@ function previewDelete() {
   renderPreview();
 }
 
-/** The eraser's bar takes room from the page, so it's drawn again to fit. */
-function previewErase(on) {
-  setErasing(on);
-  renderPreview();
-}
-
 pv.prev.addEventListener('click', () => previewStep(-1));
 pv.next.addEventListener('click', () => previewStep(1));
 $('#pv-rotl').addEventListener('click', () => previewRotate(-90));
 $('#pv-rotr').addEventListener('click', () => previewRotate(90));
 pv.zoom.addEventListener('click', previewZoom);
-$('#pv-erase').addEventListener('click', () => previewErase(!erasing()));
-$('#eraser-done').addEventListener('click', () => previewErase(false));
+$('#pv-erase').addEventListener('click', () => setErasing(!erasing()));
+$('#eraser-done').addEventListener('click', () => setErasing(false));
 $('#eraser-undo').addEventListener('click', previewUndo);
 $('#eraser-redo').addEventListener('click', previewRedo);
 $('#pv-delete').addEventListener('click', previewDelete);
@@ -1965,10 +1964,10 @@ pv.dlg.addEventListener('keydown', (e) => {
     else if (key === 'y') previewRedo();
     else return;
   } else if (e.altKey) return;
+  else if (key === 'e') setErasing(!erasing());
   else if (erasing() && eraserKey(key)) {
-    if (!erasing()) renderPreview();
-  } else if (key === 'e') previewErase(!erasing());
-  else if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
+    // It was one of the eraser's.
+  } else if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
   else if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') previewStep(1);
   else if (key === 'r') previewRotate(e.shiftKey ? -90 : 90);
   else if (key === 'l') previewRotate(-90);
@@ -1983,11 +1982,18 @@ pv.dlg.addEventListener('close', () => {
   eraserPage(null);
   pv.wrap.replaceChildren();
 });
-let resizeTimer;
+let resizing = 0;
 window.addEventListener('resize', () => {
-  clearTimeout(resizeTimer);
-  if (pv.dlg.open) resizeTimer = setTimeout(renderPreview, 150);
+  clearTimeout(resizing);
+  resizing = setTimeout(() => {
+    resizing = 0;
+    if (pv.dlg.open) renderPreview();
+  }, 150);
 });
+// The eraser's bar takes room from the page, more or less of it with what it says.
+new ResizeObserver(() => {
+  if (pv.dlg.open && !resizing && roomOf(pv.wrap.getBoundingClientRect()) !== previewRoom) renderPreview();
+}).observe(pv.wrap);
 
 // ---- Shortcuts ----
 

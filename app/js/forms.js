@@ -162,8 +162,7 @@ const left = new WeakMap(); // page -> Promise of what's left of it
  * What's left of a page's annotations (form fields, links, comments…) where parts
  * of it were erased: { positions: in its list, hidden: pdf.js's names of them, to leave
  * them out of the page's picture, fields: the names of its fields if something was
- * erased under any of them, or else null, rects: where they are, in a PDF whose pages
- * were added as images }. Fields aren't erased: they stay over the
+ * erased under any of them, or else null }. Fields aren't erased: they stay over the
  * page, with their values. Anything else that was erased even in part is gone as such:
  * what's still to be seen of it is in the picture.
  */
@@ -178,7 +177,7 @@ async function findAnnotsLeft(source, page) {
   if (!source.lib) {
     const fields = (await pdfPage.getAnnotations()).filter((a) => a.subtype === 'Widget' && a.fieldType !== 'Sig' && isName(a.id));
     const touched = fields.some((a) => touches(page.erased, boxOf(viewport, a.rect)));
-    return { positions: new Set(), hidden: [], fields: touched ? fields.map((a) => a.id) : null, rects: fields.map((a) => a.rect) };
+    return { positions: new Set(), hidden: [], fields: touched ? fields.map((a) => a.id) : null };
   }
   const annots = source.lib.getPage(page.index).node.lookup(N('Annots'));
   const all = array(annots).flatMap((value, position) => {

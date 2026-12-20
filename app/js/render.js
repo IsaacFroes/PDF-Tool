@@ -4,7 +4,7 @@
 import { state } from './store.js';
 import { erasedKey, paintErased } from './erase.js';
 import { annotsLeft, drawFields, withValues } from './forms.js';
-import { WITH_VALUES } from './pdfjs.js';
+import { WITH_VALUES, drawAnnotations } from './pdfjs.js';
 import { imageLayout, layoutKey } from './geometry.js';
 import { canvasToBlob, normAngle } from './util.js';
 
@@ -46,22 +46,15 @@ export async function renderPage(page, { scale, rotation = 0, bare = false }) {
       values = { ...values };
       for (const id of hidden) values[id] = { ...values[id], noView: true };
     }
-    const draw = (values, canvasContext) => withValues(source.pdf, values, () =>
-      pdfPage.render({ canvasContext, viewport, ...(values ? { annotationMode: WITH_VALUES } : {}) }),
-    ).promise;
-    await draw(values, canvasContext);
-    if (page.erased) {
-      const erase = () => paintErased(canvas, page, page.erased, scale, normAngle(rotation));
-      if (!left.fields || bare) erase();
-      else if (source.lib) {
-        erase();
-        await drawFields(source, page.index, page.values, canvasContext, viewport, WITH_VALUES);
-      } else {
-        const whole = makeCanvas(canvas.width, canvas.height);
-        await draw(page.values, whole.getContext('2d'));
-        keepDifference(canvas, whole, left.rects.map((rect) => viewport.convertToViewportRectangle(rect)), erase);
-        whole.width = whole.height = 0;
-      }
+    const draw = (values, options) => withValues(source.pdf, values, () =>
+      pdfPage.render({ canvasContext, viewport, ...(values ? { annotationMode: WITH_VALUES } : {}), ...options }),
+    );
+    await draw(values).promise;
+    if (page.erased) paintErased(canvas, page, page.erased, scale, normAngle(rotation));
+    if (left?.fields && !bare) {
+      // The fields by themselves, over what's left: nothing that was erased may show through them.
+      if (source.lib) await drawFields(source, page.index, page.values, canvasContext, viewport, WITH_VALUES);
+      else await drawAnnotations(pdfPage, left.fields, (options) => draw(page.values, options));
     }
     pdfPage.cleanup();
     return canvas;
@@ -85,28 +78,6 @@ export async function renderPage(page, { scale, rotation = 0, bare = false }) {
     if (page.erased) paintErased(canvas, page, page.erased, scale, rot);
   }
   return canvas;
-}
-
-/**
- * Make a change to a canvas, and then put back on it what whole has and it didn't, in
- * some places [x1, y1, x2, y2]. For the form fields of a PDF that can't be edited.
- */
-function keepDifference(canvas, whole, places, change) {
-  const [ctx, from] = [canvas, whole].map((c) => c.getContext('2d'));
-  const boxes = places.map(([x1, y1, x2, y2]) => {
-    const [x, y] = [Math.floor(Math.min(x1, x2)) - 1, Math.floor(Math.min(y1, y2)) - 1];
-    return [x, y, Math.ceil(Math.abs(x2 - x1)) + 3, Math.ceil(Math.abs(y2 - y1)) + 3];
-  });
-  const before = boxes.map((box) => ctx.getImageData(...box).data);
-  change();
-  boxes.forEach((box, n) => {
-    const now = ctx.getImageData(...box);
-    const { data } = from.getImageData(...box);
-    for (let i = 0; i < data.length; i += 4) {
-      if ([0, 1, 2].some((c) => data[i + c] !== before[n][i + c])) for (let c = 0; c < 4; c++) now.data[i + c] = data[i + c];
-    }
-    ctx.putImageData(now, box[0], box[1]);
-  });
 }
 
 // ---- Thumbnails ----

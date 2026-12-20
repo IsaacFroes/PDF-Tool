@@ -310,6 +310,13 @@ The ink bar is the navigation. It holds the brand and logo at the left, file act
 - **Field** (preview only): a 10% tint of light-mode Selection Blue over the page, 20% on hover, with no border, so the page shows through as it will be saved. The focused field turns white with ink text and a 2px Selection Blue outline. These colours are fixed, because the page under them is white in both modes.
 - **Place to sign:** the same tint with a 1.5px Selection Blue inset line and "Sign here" in 13px 600; solid blue with white text on hover.
 
+### Eraser bar (preview only)
+- **Style:** a second strip of the ink bar under the preview's title, edge to edge between two Ink Bar Line hairlines, never a floating card. The preview is dark in both modes, so its focus outline and slider are always `selection-blue-dark`.
+- **Box or circle:** a 34px segmented control in an Ink Bar Line hairline; the chosen one is Bar Text with ink text (3px corners). The size slider shows only for the circle.
+- **Words:** two lines, first how to erase (13px 600, Bar Text), then what becomes of the page (12.5px, Bar Text Muted). Once something is erased over a form field, the second line says that fields stay. Each fits on one line at 1280px in every language; below 1180px they move under the controls.
+- **Done** is a button on the ink bar like any other: amber is for Save PDF.
+- **On the page:** what's about to be erased is veiled in 45% white inside an ink outline with a light edge, so it shows on any page. The page is always redrawn to fit the room the bar leaves.
+
 ### App icon and installer
 - **App icon** (`app/favicon.svg`): an ink tile holding a paper page with three text lines and two divider tabs, amber and blue. This SVG is the source: `packaging/pdftool.ico` (16–256px), `pdftool.icns` (macOS, with its margin), `icon.png` (512px, Linux) and `logo.png` (256px) are rendered from it with transparent backgrounds. Re-render them rather than editing the rasters.
 - **Windows installer:** a 92px ink header with the logo, the name in Bar Text and the version line in Bar Text Muted, over a 1px Ink Bar Line rule. The main button is flat Ready Amber with ink text. When Windows paints the window dark, the header uses `ink-bar-dark`. In High Contrast every colour returns to the system's.

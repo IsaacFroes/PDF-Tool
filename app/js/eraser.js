@@ -19,6 +19,7 @@ let shape = saved.shape === 'circle' ? 'circle' : 'box';
 let on = false;
 let shown = null; // { page, sheet, fields, layer, redraw, onErased }: the page in the preview
 let stroke = null; // what's being erased: { id, points } or { id, from, to }, in pixels of the sheet
+let overField = null; // the id of the page, if something was erased over one of its form fields
 size.value = saved.size;
 
 export const erasing = () => on;
@@ -26,6 +27,7 @@ export const erasing = () => on;
 export function setErasing(value) {
   on = value;
   stroke = null;
+  overField = null;
   bar.hidden = !on;
   button.setAttribute('aria-pressed', String(on));
   if (!shown) return;
@@ -58,21 +60,37 @@ function update() {
   for (const b of shapes) b.setAttribute('aria-pressed', String(b.dataset.shape === shape));
   $('#eraser-size-row').hidden = shape !== 'circle';
   if (!on || !shown) return;
-  const { page } = shown;
-  const source = state.sources.get(page.sourceId);
-  const hints = [
-    page.type === 'blank' ? t('There’s nothing to erase on a blank page.') :
-    page.type === 'pdf' && !source.raster
-      ? t('What you erase is left out of the PDF you save, not just covered. The page is saved as a picture, and the rest of its text can still be searched and copied.')
-      : t('What you erase is left out of the PDF you save, not just covered.'),
-  ];
-  if (shown.fields.length) hints.push(t('Form fields stay: to remove what’s in one, clear it.'));
-  $('#eraser-hint').textContent = hints.join(' ');
+  eraserHint(shown.page);
   shown.layer?.classList.toggle('circle', shape === 'circle');
-  shown.layer?.classList.toggle('nothing', page.type === 'blank');
+  shown.layer?.classList.toggle('nothing', shown.page.type === 'blank');
+}
+
+/**
+ * Say how to erase on a page, and what becomes of it. The bar's height depends on it, and
+ * the room for the page on that, so it's before working out how large the page is shown.
+ */
+export function eraserHint(page) {
+  if (overField !== page.id) overField = null;
+  const blank = page.type === 'blank';
+  say('#eraser-how',
+    blank ? t('There’s nothing to erase on a blank page.') :
+    shape === 'circle' ? t('Click or drag over what you want to erase.') :
+    t('Drag a box over what you want to erase.'));
+  say('#eraser-note',
+    blank ? '' :
+    overField ? t('Form fields stay: to remove what’s in one, clear it.') :
+    page.type === 'pdf' && !state.sources.get(page.sourceId).raster
+      ? t('It’s left out of the PDF you save, not just covered. The page is saved as a picture, and the rest of its text can still be searched.')
+      : t('It’s left out of the PDF you save, not just covered.'));
+}
+
+/** Screen readers read it out when it changes, so only then. */
+function say(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
 }
 
 function choose(value) {
+  if (stroke) return;
   shape = value;
   remember();
   hideCursor();
@@ -200,9 +218,13 @@ function up(e) {
 }
 
 function finish(mark) {
-  const { page, onErased } = shown;
+  const { page, fields, onErased } = shown;
   // Dragged only outside the page, the circle erases nothing.
-  if (touches([mark], { x: 0, y: 0, w: page.w, h: page.h })) onErased(() => erase(page.id, mark));
+  if (!touches([mark], { x: 0, y: 0, w: page.w, h: page.h })) return;
+  onErased(() => erase(page.id, mark));
+  if (!fields.some((box) => touches([mark], box))) return;
+  overField = page.id;
+  eraserHint(page);
 }
 
 /** Leave what was being erased as it was. */

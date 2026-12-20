@@ -49,6 +49,12 @@ opened with it.
 checksums in `packaging/electron.json` (they're in the release's `SHASUMS256.txt`),
 build, test, and release.
 
+**Updating pdf.js:** `drawAnnotations()` in `app/js/pdfjs.js` relies on `_intentStates`,
+an undocumented part of it, to draw the form fields of a locked PDF by themselves after
+something was erased under them. Check that it still works: erase over a field of a PDF
+restricted against changes, added as images. The field stays, and nothing that was under it
+shows through.
+
 **Updating the EU Trusted List:** countries add and withdraw authorities all the time, so
 before a release run `python packaging/update-eu-authorities.py` (it says at the top what
 it needs). It takes a country's list only if its signature is good, and writes

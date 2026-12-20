@@ -579,17 +579,17 @@
         <button class="icon-btn" id="pv-close" title="Close (Esc)" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
       </div>
     </div>
-    <div class="eraser-bar" id="eraser-bar" role="toolbar" aria-label="Eraser" hidden>
+    <div class="eraser-bar" id="eraser-bar" role="group" aria-label="Eraser" hidden>
       <div class="eraser-shapes" role="group" aria-label="Erase with">
         <button type="button" data-shape="box" title="Drag a box over what you want to erase (B)" aria-pressed="true"><svg class="icon"><use href="#i-box"/></svg>Box</button>
         <button type="button" data-shape="circle" title="Erase what the circle passes over (C)" aria-pressed="false"><svg class="icon"><use href="#i-circle"/></svg>Circle</button>
       </div>
       <label class="eraser-size" id="eraser-size-row" title="Size of the circle (+ and −)"><span>Size</span><input type="range" id="eraser-size" min="6" max="240" step="2" value="40"></label>
-      <p class="eraser-hint" id="eraser-hint"></p>
+      <div class="eraser-hint" id="eraser-hint" role="status"><p id="eraser-how"></p><p id="eraser-note"></p></div>
       <div class="eraser-end">
         <button class="icon-btn" type="button" id="eraser-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
         <button class="icon-btn" type="button" id="eraser-redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg></button>
-        <button class="btn primary sm" type="button" id="eraser-done">Done</button>
+        <button class="btn" type="button" id="eraser-done">Done</button>
       </div>
     </div>
     <div class="preview-stage" id="pv-stage" tabindex="-1" autofocus>
