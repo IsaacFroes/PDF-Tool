@@ -6,7 +6,7 @@ import { erase } from './actions.js';
 import { paintErased, touches, unturned } from './erase.js';
 import { visualSize } from './geometry.js';
 import { t } from './i18n.js';
-import { canRedo, canUndo, redo, state, subscribe, undo } from './store.js';
+import { state } from './store.js';
 import { $, $$, clamp, prefs } from './util.js';
 
 const bar = $('#eraser-bar');
@@ -53,13 +53,6 @@ export function eraserCanvas() {
 }
 
 // ---- The bar ----
-
-$('#eraser-undo').addEventListener('click', undo);
-$('#eraser-redo').addEventListener('click', redo);
-subscribe(() => {
-  $('#eraser-undo').disabled = !canUndo();
-  $('#eraser-redo').disabled = !canRedo();
-});
 
 function update() {
   for (const b of shapes) b.setAttribute('aria-pressed', String(b.dataset.shape === shape));

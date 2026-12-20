@@ -160,7 +160,7 @@ Both are in the **Save PDF** dialog:
 1. Double-click the page, then click the eraser at the top (or press **E**).
 2. Choose **Box** and drag over what you want to erase, or **Circle** and click or drag with
    it like a rubber. The slider, or **+** and **−**, changes the circle's size.
-3. Click **Done**, then **Save PDF**. Ctrl+Z takes back the last thing erased.
+3. Click **Done**, then **Save PDF**. Ctrl+Z takes back the last thing done to that page.
 
 What you erase isn't in the PDF you save, so nobody can uncover it there. For that, the page
 is saved as a picture. The rest of its text can still be searched and copied, except for any
@@ -210,7 +210,7 @@ those on the EU Trusted List.
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
-| **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. |
+| **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. Ctrl+Z and Ctrl+Y there undo and redo only what was done to the page shown. |
 | **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
 | **Light or dark** | PDF Tool follows your system's light or dark mode. Choose one under **Appearance** at the bottom of the sidebar. |
 | **Updates** | PDF Tool looks for a new version once a day. Under **Updates**, at the bottom of the sidebar, you can check at once, or choose **Off**. |

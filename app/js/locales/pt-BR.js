@@ -542,7 +542,7 @@ export default {
   "Duplicate selected pages": "Duplicar as páginas selecionadas",
   "Delete selected pages": "Excluir as páginas selecionadas",
   "Select all / clear selection": "Selecionar tudo / limpar a seleção",
-  "Undo / redo": "Desfazer / refazer",
+  "Undo / redo; in the preview, only on the page shown": "Desfazer / refazer; na visualização, só na página mostrada",
   "“{name}”": "“{name}”",
   "“{name}” is protected against changes, so its pages can’t be copied as they are.": "“{name}” está protegido contra alterações, então as páginas dele não podem ser copiadas como estão.",
   "“{name}” is password-protected. The PDFs you save from it get the same password, unless you change it when saving.": "“{name}” está protegido por senha. Os PDFs que você salvar a partir dele terão a mesma senha, a menos que você a altere ao salvar.",

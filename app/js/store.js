@@ -52,8 +52,7 @@ export function addSource(source) {
 /** Replace the page list as one undoable step. */
 export function commit(pages, { select, cursor } = {}) {
   const before = state.pages;
-  undoStack.push(state.pages);
-  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  remember();
   redoStack.length = 0;
   state.pages = pages;
   state.dirty = true;
@@ -68,27 +67,115 @@ export function commit(pages, { select, cursor } = {}) {
   for (const fn of commitHooks) fn(before, pages);
 }
 
+function remember() {
+  undoStack.push(state.pages);
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+}
+
 export const canUndo = () => undoStack.length > 0;
 export const canRedo = () => redoStack.length > 0;
 
 export function undo() {
   if (!undoStack.length) return false;
   redoStack.push(state.pages);
-  state.pages = undoStack.pop();
+  return show(undoStack.pop());
+}
+
+export function redo() {
+  if (!redoStack.length) return false;
+  undoStack.push(state.pages);
+  return show(redoStack.pop());
+}
+
+function show(pages) {
+  state.pages = pages;
   state.dirty = true;
   pruneSelection();
   notify();
   return true;
 }
 
-export function redo() {
-  if (!redoStack.length) return false;
-  undoStack.push(state.pages);
-  state.pages = redoStack.pop();
-  state.dirty = true;
-  pruneSelection();
-  notify();
-  return true;
+// ---- Undo and redo of one page ----
+//
+// What was last done to a page, taken out of the history (or put back in it) as if the
+// rest had been done without it: what was done since to other pages, or to their order,
+// stays. The only thing pages share is what's typed in a form field that is on several of
+// them, so that is undone on all of those.
+
+const undone = new WeakMap(); // a page as undoing left it -> what does it again, also once other pages were changed
+
+export const canUndoPage = (id) => lastChange(id, undoStack) >= 0;
+export const canRedoPage = (id) => lastChange(id, redoStack) >= 0 || undone.has(pageById(id));
+
+export function undoPage(id) {
+  const changes = stepPage(id, undoStack, redoStack);
+  if (changes) undone.set(changes[0][1], changes.map(([from, to]) => [to, from]));
+  return Boolean(changes);
+}
+
+export function redoPage(id) {
+  if (stepPage(id, redoStack, undoStack)) return true;
+  const changes = undone.get(pageById(id));
+  if (!changes) return false;
+  const change = changer(changes);
+  remember();
+  redoStack.forEach((pages, i) => (redoStack[i] = change(pages)));
+  return show(change(state.pages));
+}
+
+/** Where in a stack, from its end, a page was last something else than it is now; -1 if never. */
+function lastChange(id, stack) {
+  const page = pageById(id);
+  const at = stack.findLastIndex((pages) => pages.find((p) => p.id === id) !== page);
+  return page && at >= 0 && stack[at].some((p) => p.id === id) ? at : -1;
+}
+
+/** Move a page's last change from one stack to the other. Returns what it changed (see difference), or null. */
+function stepPage(id, from, to) {
+  const at = lastChange(id, from);
+  if (at < 0) return null;
+  const changes = difference(id, from[at + 1] ?? state.pages, from[at]);
+  const change = changer(changes);
+  to.push(state.pages);
+  for (let i = at + 1; i < from.length; i++) from[i] = change(from[i]);
+  const pages = change(state.pages);
+  // Unless it changed other pages too, that step is no more.
+  const next = from[at + 1] ?? pages;
+  if (next.length === from[at].length && next.every((p, i) => p === from[at][i])) from.splice(at, 1);
+  show(pages);
+  return changes;
+}
+
+/** What turns a page in a page list into what it is in another: [from, to], and the same for pages with the same field filled in. */
+function difference(id, pages, others) {
+  const there = new Map(others.map((p) => [p.id, p]));
+  const page = pages.find((p) => p.id === id);
+  const changes = [[page, there.get(id)]];
+  if (page.values !== there.get(id).values) {
+    for (const p of pages) if (p !== page && there.has(p.id) && there.get(p.id).values !== p.values) changes.push([p, there.get(p.id)]);
+  }
+  return changes;
+}
+
+/** A function that makes such changes to a page list. The other pages may have changed since: only the field does in them. */
+function changer(changes) {
+  const made = new Map(changes);
+  const shared = new Map(changes.slice(1).map((change) => [change[0].id, change]));
+  return (pages) => pages.map((p) => {
+    if (!made.has(p)) made.set(p, shared.has(p.id) ? withField(p, ...shared.get(p.id)) : p);
+    return made.get(p);
+  });
+}
+
+function withField(page, from, to) {
+  const { values: old, ...rest } = page;
+  const values = { ...old };
+  for (const id of new Set([from, to].flatMap((p) => Object.keys(p.values ?? {})))) {
+    if (from.values?.[id] === to.values?.[id]) continue;
+    if (to.values?.[id]) values[id] = to.values[id];
+    else delete values[id];
+  }
+  return Object.keys(values).length ? { ...rest, values } : rest;
 }
 
 function pruneSelection() {

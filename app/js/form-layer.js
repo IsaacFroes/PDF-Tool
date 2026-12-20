@@ -129,8 +129,16 @@ function control(page, field, scale, onChange) {
   return el;
 }
 
+const shown = new WeakMap(); // box -> its text when it was last shown
+
 function show(el, field, value) {
   if (field.on !== null) el.setAttribute('aria-checked', String(value === field.on));
   else if (field.kind === 'list') for (const option of el.options) option.selected = value.includes(option.value);
-  else el.value = [value].flat()[0] ?? '';
+  else {
+    el.value = [value].flat()[0] ?? '';
+    if (el.localName !== 'select') shown.set(el, el.value);
+  }
 }
+
+/** Whether a box has something typed in it that the page doesn't have yet. */
+export const isTyping = (el) => shown.has(el) && shown.get(el) !== el.value;

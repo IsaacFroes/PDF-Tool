@@ -1,6 +1,8 @@
 // The Save, Split, Save-as-images and Preview dialogs.
 
-import { state, selectedPages, indexOfPage, pageById, commit, subscribe, undo, redo } from './store.js';
+import {
+  state, selectedPages, indexOfPage, pageById, commit, subscribe, undo, undoPage, redoPage, canUndoPage, canRedoPage,
+} from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
 import {
@@ -9,7 +11,7 @@ import {
   stampLanguage,
 } from './sign.js';
 import { allValues, annotsLeft, copiedField, fieldBoxes, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
-import { formLayer, updateLayer } from './form-layer.js';
+import { formLayer, isTyping, updateLayer } from './form-layer.js';
 import { eraserCanvas, eraserKey, eraserPage, erasing, setErasing } from './eraser.js';
 import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
@@ -1715,10 +1717,12 @@ let previewZoomed = false;
 let previewId = null;
 let previewToken = 0;
 let previewPages = null; // the page list it was last drawn from
+let previewDeleted = null; // { id, pages: the page list since }: the page just deleted from it
 
 /** erase: start with the eraser. */
 export function openPreview(id, { erase = false } = {}) {
   previewId = id;
+  previewDeleted = null;
   if (!pv.dlg.open) {
     setPreviewZoom(false);
     pv.wrap.replaceChildren();
@@ -1740,8 +1744,28 @@ function quietly(change) {
 
 // The pages can also change under it: undone, or put back after a warning (guard.js).
 subscribe(() => {
-  if (pv.dlg.open && previewPages && previewPages !== state.pages) renderPreview();
+  if (!pv.dlg.open) return;
+  if (previewPages && previewPages !== state.pages) renderPreview();
+  showPreviewHistory();
 });
+
+// Undo and redo here are only for the page shown.
+
+const justDeleted = () => previewDeleted?.pages === state.pages;
+
+function showPreviewHistory() {
+  $('#eraser-undo').disabled = !justDeleted() && !canUndoPage(previewId);
+  $('#eraser-redo').disabled = !canRedoPage(previewId);
+}
+
+function previewUndo() {
+  if (!justDeleted()) return undoPage(previewId);
+  // That page is the one it's about, and not the one shown in its place.
+  previewId = previewDeleted.id;
+  return undo();
+}
+
+const previewRedo = () => redoPage(previewId);
 
 function describePage(page) {
   const turned = page.rotation ? t('rotated {deg}°', { deg: page.rotation }) : '';
@@ -1760,6 +1784,7 @@ async function renderPreview() {
     return;
   }
   previewPages = state.pages;
+  showPreviewHistory();
   const page = state.pages[i];
   pv.title.textContent = t('Page {n} of {total}', { n: i + 1, total: state.pages.length });
   pv.sub.textContent = describePage(page);
@@ -1885,6 +1910,7 @@ function previewStep(delta) {
   const i = indexOfPage(previewId) + delta;
   if (i < 0 || i >= state.pages.length) return;
   previewId = state.pages[i].id;
+  previewDeleted = null;
   renderPreview();
 }
 
@@ -1897,6 +1923,7 @@ function previewDelete() {
   const i = indexOfPage(previewId);
   const neighbour = state.pages[i + 1] ?? state.pages[i - 1];
   quietly(() => actions.remove([previewId]));
+  previewDeleted = { id: previewId, pages: state.pages };
   if (!neighbour) {
     pv.dlg.close();
     return;
@@ -1918,6 +1945,8 @@ $('#pv-rotr').addEventListener('click', () => previewRotate(90));
 pv.zoom.addEventListener('click', previewZoom);
 $('#pv-erase').addEventListener('click', () => previewErase(!erasing()));
 $('#eraser-done').addEventListener('click', () => previewErase(false));
+$('#eraser-undo').addEventListener('click', previewUndo);
+$('#eraser-redo').addEventListener('click', previewRedo);
 $('#pv-delete').addEventListener('click', previewDelete);
 $('#pv-close').addEventListener('click', () => pv.dlg.close());
 pv.dlg.addEventListener('click', (e) => {
@@ -1926,12 +1955,14 @@ pv.dlg.addEventListener('click', (e) => {
 });
 pv.dlg.addEventListener('keydown', (e) => {
   const slider = e.target.closest('input[type="range"]');
-  if (e.target.closest('input, select, textarea') && !slider) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  // In a field, undoing is for what's being typed, if there's any.
+  const undoing = (e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y') && !isTyping(e.target);
+  if (e.target.closest('input, select, textarea') && !slider && !undoing) return;
   if (slider && /^(Arrow|Page|Home|End)/.test(key)) return;
   if (e.ctrlKey || e.metaKey) {
-    if (key === 'z') e.shiftKey ? redo() : undo();
-    else if (key === 'y') redo();
+    if (key === 'z') e.shiftKey ? previewRedo() : previewUndo();
+    else if (key === 'y') previewRedo();
     else return;
   } else if (e.altKey) return;
   else if (erasing() && eraserKey(key)) {
