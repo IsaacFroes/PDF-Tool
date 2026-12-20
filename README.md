@@ -157,6 +157,8 @@ Both are in the **Save PDF** dialog:
 
 ### Erase part of a page
 
+![An invoice open in PDF Tool with the eraser on, and a box being dragged over the customer's name and address](docs/images/eraser.png)
+
 1. Double-click the page, then click the eraser at the top (or press **E**).
 2. Choose **Box** and drag over what you want to erase, or **Circle** and click or drag with
    it like a rubber. The slider, or **+** and **−**, changes the circle's size.
