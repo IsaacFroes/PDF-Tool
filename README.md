@@ -27,7 +27,7 @@ Free and open source. No account. Your files are never uploaded.</p>
 - **Make a PDF smaller** to fit an upload limit, or **protect it with a password**.
 - **Add page numbers**, or **turn pages into images** (PNG or JPG).
 - **Print** the pages as you see them, with what you filled in, wrote and erased.
-- **Get your work back** if PDF Tool or the computer closes before you save.
+- **Get your work back** if PDF Tool crashes or the power goes before you save.
 
 It works the same on Windows, macOS and Linux (signing needs Windows), in English,
 Spanish and Portuguese, in light or dark mode. It brings everything it needs: no
@@ -271,7 +271,7 @@ those on the EU Trusted List.
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
 | **Print** | Click the printer at the top (or Ctrl+P) to print every page, or right-click a page and choose **Print this page…** (**Print N pages…** with several selected). Your system's print dialog opens, to choose the printer, the copies and the paper. Each page prints as PDF Tool shows it: turned as it is, with what you filled in, wrote and erased. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. Ctrl+Z and Ctrl+Y there undo and redo only what was done to the page shown. |
-| **Get unsaved work back** | If PDF Tool, or the computer, closes before you've saved (a crash, a power cut), PDF Tool offers your work back the next time it starts: it opens the files again from where they were and does to their pages what you had done. A file that was moved or deleted since can't be opened again, and PDF Tool tells you which. A password-protected PDF asks for its password again. |
+| **Get unsaved work back** | If PDF Tool closes without warning before you've saved (it crashes, the power goes, or Windows shuts down), it offers your work back the next time it starts: it opens the files again from where they were and does to their pages what you had done. A file that was moved or deleted since can't be opened again, and PDF Tool tells you which. A password-protected PDF asks for its password again. |
 | **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
 | **Light or dark** | PDF Tool follows your system's light or dark mode. Choose one under **Appearance** at the bottom of the sidebar. |
 | **Updates** | PDF Tool looks for a new version once a day. Under **Updates**, at the bottom of the sidebar, you can check at once, or choose **Off**. |
@@ -305,7 +305,8 @@ a picture of your signature, for next time. While you have unsaved changes, it a
 a note of them, to offer them back if it closes without warning: where each file is, and
 what you did to its pages, including what you typed or wrote on them and pictures of
 signatures. Not the files themselves, and never a password: what you type in a form's
-password fields (which show as dots) is left out too. The note is deleted when you save
+password fields is left out too (those show as dots while you type, and are never drawn
+on the page). The note is deleted when you save
 everything or close the window, and it's kept in the **Recovery** folder of PDF Tool's
 settings folder: `%APPDATA%\PDF Tool` on Windows, `~/Library/Application Support/PDF Tool`
 on macOS and `~/.config/PDF Tool` on Linux.
