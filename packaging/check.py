@@ -3,9 +3,11 @@
     python packaging/check.py PROGRAM PICTURE.png
 
 It starts PROGRAM with a PDF, an image and a Word document made here, looks at what its
-window shows, signs with two certificate files made here (for a made-up authority), saves
-a picture of the window, and closes it. .github/workflows/packages.yml runs this for macOS
-and Linux. Needs: pip install websocket-client cryptography
+window shows, signs with certificate files made here (for a made-up authority), saves a
+picture of the window, and closes it. On macOS one of the files is exported again from a
+keychain, and on Linux from an NSS database (as Firefox keeps certificates; needs pk12util,
+from libnss3-tools), to sign with files as people get theirs. .github/workflows/packages.yml
+runs this for macOS and Linux. Needs: pip install websocket-client cryptography
 """
 import base64
 import hashlib
@@ -89,6 +91,37 @@ def make_certificate_files():
         "3des": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], triple_des),
     }
     return {kind: base64.b64encode(data).decode() for kind, data in files.items()}, person
+
+
+def exported_again(pfx, folder):
+    """The certificate file imported into the system's own store and exported from it: a
+    keychain of its own on macOS, an NSS database on Linux. (kind, base64), or None elsewhere."""
+    run = lambda *args: subprocess.run(args, check=True, capture_output=True, timeout=60)
+    source, exported = os.path.join(folder, "check.p12"), os.path.join(folder, "exported.p12")
+    with open(source, "wb") as f:
+        f.write(base64.b64decode(pfx))
+    if sys.platform == "darwin":
+        keychain, secret = os.path.join(folder, "check.keychain-db"), "check"
+        run("security", "create-keychain", "-p", secret, keychain)
+        try:
+            run("security", "unlock-keychain", "-p", secret, keychain)
+            run("security", "import", source, "-k", keychain, "-P", PASSWORD, "-A")
+            run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", secret, keychain)
+            run("security", "export", "-k", keychain, "-t", "identities", "-f", "pkcs12", "-P", PASSWORD, "-o", exported)
+        finally:
+            subprocess.run(["security", "delete-keychain", keychain], capture_output=True, timeout=60)
+        kind = "keychain"
+    elif sys.platform.startswith("linux"):
+        database = "sql:" + os.path.join(folder, "nss")
+        os.makedirs(database[4:])
+        run("certutil", "-N", "-d", database, "--empty-password")  # NSS's certutil
+        run("pk12util", "-i", source, "-d", database, "-W", PASSWORD, "-K", "")
+        run("pk12util", "-o", exported, "-n", "check", "-d", database, "-W", PASSWORD, "-K", "")
+        kind = "nss"
+    else:
+        return None
+    with open(exported, "rb") as f:
+        return kind, base64.b64encode(f.read()).decode()
 
 
 def der(data, pos):
@@ -184,6 +217,12 @@ def main():
     program, picture = sys.argv[1:]
     folder = tempfile.mkdtemp(prefix="pdftool-check-")
     certificate_files, person = make_certificate_files()
+    try:
+        again = exported_again(certificate_files["3des"], folder)
+    except subprocess.CalledProcessError as failed:
+        sys.exit(f"Exporting the certificate file again failed: {' '.join(failed.cmd[:2])}: {failed.stderr.decode(errors='replace').strip()}")
+    if again:
+        certificate_files[again[0]] = again[1]
     files = []
     for name, data in (("a page.pdf", make_pdf()), ("imagen ñ.png", make_png()), ("word.docx", make_docx())):
         files.append(os.path.join(folder, name))
@@ -210,6 +249,7 @@ def main():
         look["signed"] = all(
             answers.get(kind, {}).get("inspect", {}).get("certificate", {}).get("name") == "Check Person"
             and signs(base64.b64decode(answers[kind]["sign"].get("cms", "")), digest, person) for kind in certificate_files)
+        look["certificate files"] = sorted(certificate_files)
         look["revocation"] = answers.get("check", {}).get("revocation")
         look["wrong password"] = answers.get("wrong")
         if not look["signed"]:
@@ -221,7 +261,7 @@ def main():
         process.kill()  # asked to quit, it would ask about the pages that weren't saved
         process.wait(20)
     print(json.dumps(look, ensure_ascii=True, indent=2))
-    expected = {"pages": 3, "shapes": [71, 71, 71], "colour": "3 7 13 16", "signing": 200, "signed": True, "revocation": "unknown", "wrong password": "password", "network": "blocked", "outside": 404, "node": "undefined undefined"}
+    expected = {"pages": 3, "shapes": [71, 71, 71], "colour": "3 7 13 16", "signing": 200, "signed": True, "certificate files": sorted(["aes", "3des", *{"darwin": ["keychain"], "linux": ["nss"]}.get(sys.platform, [])]), "revocation": "unknown", "wrong password": "password", "network": "blocked", "outside": 404, "node": "undefined undefined"}
     wrong = {key: look.get(key) for key, value in expected.items() if look.get(key) != value}
     if wrong:
         sys.exit(f"Not as expected: {wrong}")

@@ -947,7 +947,9 @@ function renderCertificates() {
   const box = signEls.list;
   box.replaceChildren();
   signEls.cardHint.hidden = certs.status !== 'ready' || !certs.store || certs.list.some(isCardSigner);
-  // Nothing to look for again where only certificate files sign.
+  // Nothing to look for again where only certificate files sign. Focus on it (the first time
+  // signing is turned on, before that's known) goes on to the certificate choice.
+  const refocus = !certs.store && document.activeElement === signEls.refresh;
   signEls.refresh.hidden = !certs.store;
   if (certs.status === 'loading' || certs.status === 'unsupported' || certs.status === 'error') {
     const note = document.createElement('div');
@@ -997,6 +999,7 @@ function renderCertificates() {
     }
     box.append(label);
   }
+  if (refocus) box.querySelector('input:checked, input')?.focus({ preventScroll: true });
   syncSignControls();
 }
 

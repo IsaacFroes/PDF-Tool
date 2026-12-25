@@ -337,7 +337,8 @@ function verifies(data, algorithm, signature, cert, contextHash = null) {
   try {
     const parts = algorithm.children();
     const id = parts[0].oid();
-    const key = cert.x509.publicKey;
+    const key = cert.key;
+    if (!key) return false;
     if (id === OID.rsaPss) {
       const params = parts[1]?.tag === 0x30 ? parts[1].children() : [];
       const field = (n) => params.find((p) => p.tag === (0xa0 | n))?.children()[0];
@@ -370,7 +371,12 @@ class Cert {
   constructor(bytes) {
     this.der = Buffer.from(bytes);
     this.x509 = new crypto.X509Certificate(this.der);
-    const fields = new El(this.der).children()[0].children();
+    const [tbs, algorithm, signature] = new El(this.der).children();
+    this.tbs = tbs.bytes;
+    this.signatureAlgorithm = algorithm;
+    this.signature = bits(signature);
+    this.keyObject = undefined;
+    const fields = tbs.children();
     const i = fields[0].tag === 0xa0 ? 1 : 0;
     this.serial = fields[i].bytes; // the INTEGER as encoded
     this.issuer = fields[i + 2].bytes; // names as encoded, to compare
@@ -394,6 +400,25 @@ class Cert {
 
   get selfIssued() {
     return this.subject.equals(this.issuer);
+  }
+
+  /** The public key, or null where the engine can't use it (brainpool curves). An RSA-PSS key is read as the RSA key it is. */
+  get key() {
+    if (this.keyObject !== undefined) return this.keyObject;
+    this.keyObject = null;
+    try {
+      this.keyObject = this.x509.publicKey;
+    } catch {
+      if (this.keyAlgorithm === OID.rsaPss) {
+        try {
+          const spki = der.seq(der.seq(der.oid(OID.rsa), der.NULL), tlv(0x03, Buffer.from([0]), this.publicKey));
+          this.keyObject = crypto.createPublicKey({ key: spki, format: 'der', type: 'spki' });
+        } catch {
+          /* not one the engine can use */
+        }
+      }
+    }
+    return this.keyObject;
   }
 
   extension(oid) {
@@ -436,13 +461,11 @@ class Cert {
     }
   }
 
-  /** Whether issuer's key signed this certificate. */
+  /** Whether issuer's key signed this certificate: true, false, or null when that key can't be used here. */
   signedBy(issuer) {
-    try {
-      return this.issuer.equals(issuer.subject) && this.x509.verify(issuer.x509.publicKey);
-    } catch {
-      return false;
-    }
+    if (!this.issuer.equals(issuer.subject)) return false;
+    if (!issuer.key) return null;
+    return verifies(this.tbs, this.signatureAlgorithm, this.signature, issuer);
   }
 }
 
@@ -572,8 +595,15 @@ function findIssuer(cert, extra) {
   const candidates = [...extra.filter((c) => c.subject.equals(cert.issuer)), ...(authorities().bySubject.get(key) ?? []), ...(downloaded.get(key) ?? [])];
   const keyId = cert.authorityKeyId;
   const ordered = keyId ? [...candidates.filter((c) => c.keyId === keyId), ...candidates.filter((c) => c.keyId !== keyId)] : candidates;
-  return ordered.find((candidate) => cert.signedBy(candidate)) ?? null;
+  return ordered.find((candidate) => cert.signedBy(candidate) === true) ?? ordered.find((candidate) => looselyIssued(cert, candidate)) ?? null;
 }
+
+/**
+ * For an authority whose key the engine can't use (brainpool curves): whether its name and
+ * key identifier are those cert names, as signing.cs goes by. Never enough to believe an
+ * answer about revocation, which must be signed with a key that can be checked.
+ */
+const looselyIssued = (cert, candidate) => cert.signedBy(candidate) === null && (!cert.authorityKeyId || candidate.keyId === cert.authorityKeyId);
 
 /** The authorities above the signer, for the signature (signing.cs's Chain): without the root, which validators trust or don't. */
 function signingChain(cert, extra) {
@@ -686,7 +716,7 @@ async function downloadIssuer(cert, net) {
   for (const url of accessUrls(cert, OID.caIssuersMethod)) {
     try {
       for (const candidate of certificatesIn(await download(net, url))) {
-        if (!cert.signedBy(candidate)) continue;
+        if (cert.signedBy(candidate) !== true && !looselyIssued(cert, candidate)) continue;
         const key = candidate.subject.toString('hex');
         if (!downloaded.has(key)) downloaded.set(key, []);
         downloaded.get(key).push(candidate);
@@ -744,7 +774,7 @@ function ocspAnswer(reply, cert, issuer, now = Date.now()) {
     if (type.oid() !== OID.basicOcsp) return none;
     const basic = new El(response.octets()).children(); // tbsResponseData, signatureAlgorithm, signature, [0] certs
     const included = basic[3]?.tag === 0xa0 ? basic[3].children()[0].children().map((c) => new Cert(c.bytes)) : [];
-    const responders = [issuer, ...included.filter((c) => c.signedBy(issuer) && c.usages().includes(OID.ocspSigning))];
+    const responders = [issuer, ...included.filter((c) => c.signedBy(issuer) === true && c.usages().includes(OID.ocspSigning))];
     if (!responders.some((responder) => verifies(basic[0].bytes, basic[1], bits(basic[2]), responder))) return none;
 
     const data = basic[0].children();
@@ -1226,11 +1256,13 @@ function openFile(base64, password, t) {
     }
   }
   // The certificate is the one whose key is in the file: the one with the same local key id first.
+  let unusable = false; // a key the engine can't use, such as one on a brainpool curve
   for (const item of found.keys) {
     let key;
     try {
       key = crypto.createPrivateKey({ key: item.der, format: 'der', type: 'pkcs8' });
     } catch {
+      unusable = true;
       continue;
     }
     const sameId = (c) => item.keyId && c.keyId && c.keyId.equals(item.keyId);
@@ -1247,6 +1279,7 @@ function openFile(base64, password, t) {
     }
     return { certificate: match.cert, key, others: certs.filter((c) => c !== match).map((c) => c.cert) };
   }
+  if (unusable) throw new SigningError('file', t("This certificate's kind of key can't sign PDFs in PDF Tool."));
   throw new SigningError('file', t("This certificate file doesn't contain a private key, so it can't sign."));
 }
 
