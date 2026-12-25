@@ -380,16 +380,18 @@ function straighten(src, q, out) {
  * A clean black-and-white document, as a scanner makes it: a new canvas whose pixels are
  * black or white. Shadows and uneven light are evened out first, then each pixel is
  * compared with those around it (Sauvola's method), so faint and small text stays. Large
- * dark areas stay black, and so do coloured ones darker than the paper (a coloured heading
- * bar, a stamp, a signature in blue). gray: true gives the evened-out gray picture instead,
- * for pages with photos.
+ * dark areas stay black, and so do coloured ones clearly darker than the paper around them
+ * (a coloured heading bar, a stamp, a signature in blue), but not a highlighter's colour,
+ * in the light or in a shadow. gray: true gives the evened-out gray picture instead, for
+ * pages with photos.
  */
 export function scanLook(source, { gray = false } = {}) {
   const { data, width: w, height: h } = pixelsOf(source, 1);
   const lum = new Uint8Array(w * h);
   for (let i = 0, j = 0; j < lum.length; i += 4, j++) lum[j] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+  const coloured = colouredMask(data, lum);
 
-  const { even, paper } = evenOut(lum, w, h);
+  const { even, paper } = evenOut(lum, w, h, coloured);
   const out = new ImageData(w, h);
   const px = new Uint32Array(out.data.buffer);
   if (gray) {
@@ -397,25 +399,11 @@ export function scanLook(source, { gray = false } = {}) {
   } else {
     const black = sauvola(even, w, h);
     // What's dark in itself stays black, though it's too large for the comparison to see (a
-    // heading bar, a logo): the evening out takes it for shadow.
-    // And what's coloured and darker than the paper is ink, as a shadow darkens paper
-    // without colouring it. Coloured against the paper's own colour: under warm light, white
-    // paper is orange in a photo.
+    // grey heading bar, a logo): the evening out may take it for shadow. And what's coloured
+    // and clearly darker than the paper around it is ink: a coloured heading bar, which the
+    // comparison would make white with its white letters, but not a highlighter's colour.
     const dark = paper * 0.35;
-    const darkInk = paper * 0.75;
-    const [kr, kg, kb] = paperBalance(data, lum);
-    for (let i = 0, d = 0; i < lum.length; i++, d += 4) {
-      const l = lum[i];
-      if (l < dark) black[i] = 1;
-      else if (l < darkInk && !black[i]) {
-        const r = data[d] * kr;
-        const g = data[d + 1] * kg;
-        const b = data[d + 2] * kb;
-        const hi = r > g ? (r > b ? r : b) : g > b ? g : b;
-        const lo = r < g ? (r < b ? r : b) : g < b ? g : b;
-        if (hi - lo > (hi * 0.3 > 40 ? hi * 0.3 : 40)) black[i] = 1;
-      }
-    }
+    for (let i = 0; i < lum.length; i++) if (lum[i] < dark || (coloured[i] && even[i] < INK)) black[i] = 1;
     despeckle(black, w, h, Math.max(2, Math.round(3 * ((w * h) / 8.7e6))));
     clearEdges(black, w, h, Math.max(3, Math.round(Math.min(w, h) / 100)));
     for (let i = 0; i < black.length; i++) px[i] = black[i] ? 0xff000000 : 0xffffffff;
@@ -425,11 +413,14 @@ export function scanLook(source, { gray = false } = {}) {
   return canvas;
 }
 
+const INK = 0.6 * 255; // evened out, coloured and darker than this: ink
+
 /**
- * What each of red, green and blue is multiplied by for the paper to be without colour, its
- * colour being that of the brightest tenth of the picture, on average.
+ * Which pixels are coloured (1) and which aren't (0), against the paper's own colour, that
+ * of the brightest tenth of the picture: under warm light, white paper is orange in a photo.
+ * Paper is without colour, in the light and in a shadow; ink and fills may have one.
  */
-function paperBalance(data, lum) {
+function colouredMask(data, lum) {
   const hist = new Float64Array(256);
   for (let j = 0; j < lum.length; j++) hist[lum[j]]++;
   let bright = 255;
@@ -442,35 +433,60 @@ function paperBalance(data, lum) {
     b += data[i + 2];
     count++;
   }
-  const paper = [r, g, b].map((s) => Math.max(16, s / Math.max(1, count)));
-  const top = Math.max(...paper);
-  return paper.map((v) => top / v);
+  const tint = [r, g, b].map((s) => Math.max(16, s / Math.max(1, count)));
+  const top = Math.max(...tint);
+  const [kr, kg, kb] = tint.map((v) => top / v);
+  const coloured = new Uint8Array(lum.length);
+  for (let i = 0, j = 0; j < lum.length; i += 4, j++) {
+    const rr = data[i] * kr;
+    const gg = data[i + 1] * kg;
+    const bb = data[i + 2] * kb;
+    const hi = rr > gg ? (rr > bb ? rr : bb) : gg > bb ? gg : bb;
+    const lo = rr < gg ? (rr < bb ? rr : bb) : gg < bb ? gg : bb;
+    if (hi - lo > (hi * 0.3 > 40 ? hi * 0.3 : 40)) coloured[j] = 1;
+  }
+  return coloured;
 }
 
 /**
  * Brightness evened out: the paper becomes white wherever it is, in light or in shadow.
  * Gives { even, paper }, paper being how bright the paper is at its brightest. How bright
- * it is everywhere is measured on blocks: their average, then the brightest around each
- * (that leaves out the text), smoothed.
+ * it is everywhere is measured on blocks: the average of what has no colour in them (as
+ * paper has none: a coloured heading bar is not paper in a shadow), from the blocks around
+ * where there's too little of that or it's too dark to be paper, then the brightest around
+ * each (that leaves out the text), smoothed. The edges aren't measured: what's there may
+ * be the table, where the corners were a little off. coloured: colouredMask's.
  */
-function evenOut(lum, w, h) {
+function evenOut(lum, w, h, coloured) {
   const size = Math.max(4, Math.round(Math.min(w, h) / 150));
+  const band = Math.max(3, Math.round(Math.min(w, h) / 100));
   const bw = Math.ceil(w / size);
   const bh = Math.ceil(h / size);
   const sum = new Float64Array(bw * bh);
   const count = new Float64Array(bw * bh);
-  for (let y = 0, i = 0; y < h; y++) {
+  const area = new Float64Array(bw * bh);
+  for (let y = band; y < h - band; y++) {
     const row = ((y / size) | 0) * bw;
-    for (let x = 0; x < w; x++, i++) {
+    for (let x = band, i = y * w + band; x < w - band; x++, i++) {
       const b = row + ((x / size) | 0);
+      area[b]++;
+      if (coloured[i]) continue;
       sum[b] += lum[i];
       count[b]++;
     }
   }
   let blocks = new Uint8Array(bw * bh);
-  for (let b = 0; b < blocks.length; b++) blocks[b] = sum[b] / count[b];
-  const sorted = Uint8Array.from(blocks).sort();
-  const paper = Math.max(1, sorted[Math.floor(0.95 * (sorted.length - 1))]);
+  const measured = [];
+  for (let b = 0; b < blocks.length; b++) {
+    if (!area[b] || count[b] < 0.2 * area[b]) continue;
+    blocks[b] = sum[b] / count[b];
+    measured.push(blocks[b]);
+  }
+  measured.sort((a, b) => a - b);
+  const paper = Math.max(1, measured.length ? measured[Math.floor(0.95 * (measured.length - 1))] : 255);
+  const known = new Uint8Array(bw * bh);
+  for (let b = 0; b < blocks.length; b++) known[b] = area[b] && count[b] >= 0.2 * area[b] && blocks[b] >= 0.4 * paper ? 1 : 0;
+  fillBlocks(blocks, known, bw, bh, paper);
   blocks = boxBlur(maxFilter(blocks, bw, bh, 2), bw, bh, 2);
   // Never darker than this: below it, it's something dark on the page, not a shadow.
   const floor = Math.max(1, 0.4 * paper);
@@ -496,6 +512,36 @@ function evenOut(lum, w, h) {
     }
   }
   return { even, paper };
+}
+
+/** Give the blocks not known the brightest of the known ones next to them, outward until all are; paper if none is. */
+function fillBlocks(blocks, known, bw, bh, paper) {
+  let left = known.length - known.reduce((n, k) => n + k, 0);
+  if (left === known.length) {
+    blocks.fill(paper);
+    return;
+  }
+  while (left) {
+    const next = known.slice();
+    for (let y = 0, b = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++, b++) {
+        if (known[b]) continue;
+        let m = -1;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const [nx, ny] = [x + dx, y + dy];
+            if (nx >= 0 && ny >= 0 && nx < bw && ny < bh && known[ny * bw + nx]) m = Math.max(m, blocks[ny * bw + nx]);
+          }
+        }
+        if (m >= 0) {
+          blocks[b] = m;
+          next[b] = 1;
+          left--;
+        }
+      }
+    }
+    known.set(next);
+  }
 }
 
 /**
