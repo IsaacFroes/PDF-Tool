@@ -6,7 +6,8 @@ import { readProtection, unlock, loadUnlocked } from './crypt.js';
 import { DOCUMENT_EXT, documentToPdf } from './documents.js';
 import { formInfo } from './forms.js';
 import { signatureInfo } from './sign.js';
-import { addSource, makePdfPage, makeImagePage } from './store.js';
+import { state, addSource, makePdfPage, makeImagePage } from './store.js';
+import { fileToken } from './desktop.js';
 import { openSignatures } from './signatures.js';
 import { decodeHeic, isHeic } from './heic.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
@@ -31,12 +32,17 @@ export async function loadFiles(files, { imageLayout, onProgress, onError }) {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const kind = fileKind(file);
+    // Where it is, to open it again after a crash (see recovery.js): asked now, as it's opened.
+    const token = fileToken(file);
     onProgress?.(i / files.length, kind === 'document' ? t('Converting {name} to PDF…', { name: file.name }) : t('Opening {name}…', { name: file.name }));
     try {
+      const from = pages.length;
       if (kind === 'pdf') pages.push(...(await loadPdf(file)));
       else if (kind === 'image') pages.push(await loadImage(file, imageLayout));
       else if (kind === 'document') pages.push(...(await loadDocument(file)));
-      else throw new Error(t('Unsupported file type. Use PDFs, images (JPG, PNG, WEBP, GIF, BMP) or Word documents (DOCX, DOC, ODT, RTF).'));
+      else throw new Error(t('Unsupported file type. Use PDFs, images (JPG, PNG, HEIC, WEBP, GIF, BMP) or Word documents (DOCX, DOC, ODT, RTF).'));
+      const origin = { token: await token, name: file.name, kind };
+      for (const page of pages.slice(from)) state.sources.get(page.sourceId).origin ??= origin;
     } catch (err) {
       if (err?.name !== 'AbortError') onError?.(file, err);
     }

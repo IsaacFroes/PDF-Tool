@@ -9,6 +9,11 @@ import { normAngle } from './util.js';
 
 const warned = new Set(); // ids of signed sources whose warning was answered "keep"
 
+/** Don't warn about a file's signatures: its pages were changed before (work restored after a crash, see recovery.js). */
+export function skipWarning(sourceId) {
+  warned.add(sourceId);
+}
+
 /** Whether pages are exactly all of the source's pages, in order, unrotated, with nothing erased or written on them. */
 function intact(pages, source) {
   return (

@@ -26,7 +26,7 @@ const N = (key) => PDFName.of(key);
 const MAX_DEPTH = 16; // of fields within fields
 
 const FLAG = { hidden: 2, print: 4, noView: 32, readOnly: 64, locked: 128 }; // of annotations
-const FIELD = { readOnly: 1, pushButton: 1 << 16, edit: 1 << 18 }; // of fields
+const FIELD = { readOnly: 1, password: 1 << 13, pushButton: 1 << 16, edit: 1 << 18 }; // of fields
 
 // ---- What a PDF has ----
 
@@ -128,7 +128,7 @@ async function readFields(source, index) {
       multiple: Boolean(a.multiSelect),
       editable: Boolean(a.fieldFlags & FIELD.edit),
       multiline: Boolean(a.multiLine),
-      secret: Boolean(a.password),
+      secret: kind === 'text' && Boolean(a.fieldFlags & FIELD.password), // pdf.js has no a.password
       required: Boolean(a.required),
       maxLength: a.maxLen > 0 ? a.maxLen : null,
       align: ['left', 'center', 'right'][a.textAlignment] ?? 'left',

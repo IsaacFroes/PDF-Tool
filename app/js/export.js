@@ -7,6 +7,7 @@ import { erasedImage, flattenPage } from './flatten.js';
 import { drawAddedPdf, flipped, inverse } from './added.js';
 import { bilevelImageStream } from './photo.js';
 import { photoKey, pictureOf } from './pictures.js';
+import { addFileBookmarks, fileBookmarks } from './outline.js';
 import { copyPdfPages, finishForm } from './forms.js';
 import { renderPage } from './render.js';
 import { t } from './i18n.js';
@@ -80,6 +81,9 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
   finishForm(out);
 
   if (pageNumbers) await stampPageNumbers(out, pageNumbers);
+  // Pages from several files: a bookmark where each one's pages start.
+  const marks = fileBookmarks(pages, state.sources);
+  if (marks.length > 1) addFileBookmarks(out, marks);
   if (title) out.setTitle(title);
   if (author) out.setAuthor(author);
   out.setCreator('PDF Tool');

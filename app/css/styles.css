@@ -1358,7 +1358,7 @@ body.asking .busy { visibility: hidden; }
    screens: first those of all but Save, then more (main.js). */
 .topbar.tight .topbar-actions .btn:not(.primary) .label { display: none; }
 .topbar.tight .topbar-actions .btn:not(.primary) { padding: 0 9px; }
-.topbar.tighter .brand span, .topbar.tighter #btn-blank, .topbar.tighter #btn-help, .topbar.tighter .divider, .topbar.tighter .btn.primary .label { display: none; }
+.topbar.tighter .brand span, .topbar.tighter #btn-blank, .topbar.tighter #btn-help, .topbar.tighter #btn-print, .topbar.tighter .divider, .topbar.tighter .btn.primary .label { display: none; }
 @media (max-width: 1180px) {
   .topbar-actions .btn:not(.primary) .label { display: none; }
   .topbar-actions .btn:not(.primary) { padding: 0 9px; }
@@ -1402,7 +1402,7 @@ body.asking .busy { visibility: hidden; }
   .tool-choices button span { display: none; }
 }
 @media (max-width: 560px) {
-  .brand span, #btn-blank, #btn-help, .divider { display: none; }
+  .brand span, #btn-blank, #btn-help, #btn-print, .divider { display: none; }
   .topbar { gap: 4px; padding: 8px 10px; }
   .topbar-actions { gap: 3px; min-width: 0; }
   .topbar-actions .btn { padding: 0 8px; }

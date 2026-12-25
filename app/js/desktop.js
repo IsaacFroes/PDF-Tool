@@ -5,6 +5,7 @@
 import { lang, t } from './i18n.js';
 
 const desktop = window.pdftoolDesktop;
+const tokens = new WeakMap(); // file -> its token (see fileToken), for the files fetched here, which have no place of their own
 
 /** Have the window's frame, menus and messages match the page. theme: 'auto', 'light' or 'dark'. */
 export function setWindowLook(theme) {
@@ -14,12 +15,32 @@ export function setWindowLook(theme) {
 /** The files PDF Tool was opened with (right-click › Open in PDF Tool, or dropped on its icon). */
 export async function openedFiles(onError) {
   const files = [];
-  for (const { name, modified, url } of (await desktop?.openedFiles()) ?? []) {
-    const response = await fetch(url);
-    if (response.ok) files.push(new File([await response.blob()], name, { lastModified: modified }));
-    else onError(new Error(t('“{name}” couldn’t be opened: it may have been moved, or be in use by another program.', { name })));
+  for (const opened of (await desktop?.openedFiles()) ?? []) {
+    try {
+      files.push(await fetchFile(opened));
+    } catch {
+      onError(new Error(t('“{name}” couldn’t be opened: it may have been moved, or be in use by another program.', { name: opened.name })));
+    }
   }
   return files;
+}
+
+/** A file the program around the page sends: { url, name, modified, token }. */
+export async function fetchFile({ url, name, modified, token }) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${response.status}`);
+  const file = new File([await response.blob()], name, { lastModified: modified });
+  if (token) tokens.set(file, token);
+  return file;
+}
+
+/**
+ * A token by which the program around the page can find a file again, to get unsaved work
+ * back after a crash (see recovery.js); null for one that isn't on this computer's disk.
+ */
+export async function fileToken(file) {
+  if (tokens.has(file)) return tokens.get(file);
+  return (await desktop?.fileToken?.(file).catch(() => null)) ?? null;
 }
 
 // ---- Saving ----

@@ -1,7 +1,7 @@
 // The Save, Split, Save-as-images and Preview dialogs.
 
 import {
-  state, selectedPages, indexOfPage, pageById, commit, subscribe, undo, undoPage, redoPage, canUndoPage, canRedoPage,
+  state, selectedPages, indexOfPage, pageById, commit, notify, subscribe, undo, undoPage, redoPage, canUndoPage, canRedoPage,
 } from './store.js';
 import * as actions from './actions.js';
 import { buildPdf, assemblePdf, planSplit, labelForFile, renderImages } from './export.js';
@@ -148,7 +148,10 @@ saveForm.addEventListener('submit', async (e) => {
   }
   saveDlg.close('ok');
   const saved = await savePdf(pages, name, place, options, signing, signing ? [] : fields);
-  if (saved && all) state.dirty = false;
+  if (saved && all) {
+    state.dirty = false;
+    notify(); // nothing is left to recover (see recovery.js)
+  }
 });
 
 /**

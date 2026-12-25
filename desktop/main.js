@@ -18,6 +18,8 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { Helper } = require('./helper.js');
+const { Printing } = require('./print.js');
+const { Recovery } = require('./recovery.js');
 const { texts } = require('./texts.js');
 const { Updates } = require('./updates.js');
 
@@ -76,6 +78,8 @@ function start() {
   ses.setPermissionCheckHandler((contents, permission) => allowed.has(permission));
   // Nothing the page does reaches the network.
   ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !/^(app|blob|data|devtools):/.test(details.url) }));
+  recovery.start(isOurs);
+  printing.start(isOurs);
   if (given.length) openFiles(given);
   else openWindow();
   updates.start();
@@ -130,6 +134,7 @@ ipcMain.handle('opened-files', async (event) => {
     name: path.basename(file),
     modified: fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0,
     url: `/__pdftool_opened/${batch.id}/${n}`,
+    token: recovery.token(file), // to open it again after a crash
   }));
 });
 
@@ -143,6 +148,8 @@ async function answer(request) {
   if (what === '__pdftool_save') return save(request, rest[0], url.searchParams.get('name'));
   if (request.method !== 'GET') return new Response(null, { status: 405 });
   if (what === '__pdftool_opened') return send(batches.get(rest[0])?.files[Number(rest[1])], 'application/octet-stream');
+  if (what === '__pdftool_recovered') return send(recovery.served(rest[0]), 'application/octet-stream');
+  if (what === '__pdftool_print') return printing.answer(rest);
 
   const file = path.join(WWW, decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname));
   if (!file.startsWith(WWW + path.sep)) return new Response(null, { status: 404 });
@@ -272,6 +279,11 @@ ipcMain.on('updates-do', (event, action, value) => {
   else if (action === 'automatic') updates.setAutomatic(value === true);
 });
 
+// ---- Unsaved work, to get it back after a crash; printing ----
+
+const recovery = new Recovery({ openWindow: () => openWindow() });
+const printing = new Printing(ORIGIN);
+
 // ---- Windows ----
 
 const PLACE_FILE = path.join(app.getPath('userData'), 'window.json');
@@ -332,6 +344,7 @@ function openWindow(batch = null) {
   });
   const contents = win.webContents;
   if (batch) waiting.set(contents.id, batch);
+  recovery.attach(win);
   const start = win.getNormalBounds();
   if (maximized && !beside) win.maximize();
   win.once('ready-to-show', () => {

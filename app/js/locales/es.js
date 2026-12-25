@@ -337,7 +337,7 @@ export default {
   "Its timestamp isn’t a timestamp.": "Su sello de tiempo no es un sello de tiempo.",
   "Its timestamp uses a hash PDF Tool doesn’t know.": "Su sello de tiempo usa un algoritmo de hash que PDF Tool no conoce.",
   "What was timestamped has been changed since.": "Lo que se selló se ha modificado desde entonces.",
-  "Unsupported file type. Use PDFs, images (JPG, PNG, WEBP, GIF, BMP) or Word documents (DOCX, DOC, ODT, RTF).": "Tipo de archivo no admitido. Usa PDF, imágenes (JPG, PNG, WEBP, GIF, BMP) o documentos de Word (DOCX, DOC, ODT, RTF).",
+  "Unsupported file type. Use PDFs, images (JPG, PNG, HEIC, WEBP, GIF, BMP) or Word documents (DOCX, DOC, ODT, RTF).": "Tipo de archivo no admitido. Usa PDF, imágenes (JPG, PNG, HEIC, WEBP, GIF, BMP) o documentos de Word (DOCX, DOC, ODT, RTF).",
   "Password required": "Se necesita una contraseña",
   "That password didn’t work for “{name}”. Try again.": "Esa contraseña no sirve para «{name}». Inténtalo de nuevo.",
   "“{name}” is protected. Enter its password to open it.": "«{name}» está protegido. Escribe su contraseña para abrirlo.",
@@ -785,5 +785,58 @@ export default {
   "The photo is back as it was": "La foto vuelve a estar como era",
   "Page straightened": "Página enderezada",
   "Look changed": "Aspecto cambiado",
-  "The photo couldn’t be straightened: {reason}": "No se pudo enderezar la foto: {reason}"
+  "The photo couldn’t be straightened: {reason}": "No se pudo enderezar la foto: {reason}",
+  "Restore your unsaved work?": "¿Recuperar el trabajo sin guardar?",
+  "PDF Tool closed on {date} before your changes were saved. You can get them back: PDF Tool opens the files again from where they were and makes your changes again.": "PDF Tool se cerró el {date} antes de que se guardaran tus cambios. Puedes recuperarlos: PDF Tool vuelve a abrir los archivos desde donde estaban y rehace tus cambios.",
+  "PDF Tool closed on {date} before the changes in {n} windows were saved. You can get them back: PDF Tool opens the files again from where they were and makes the changes again, each window’s in a window of its own.": "PDF Tool se cerró el {date} antes de que se guardaran los cambios de {n} ventanas. Puedes recuperarlos: PDF Tool vuelve a abrir los archivos desde donde estaban y rehace los cambios, los de cada ventana en una ventana propia.",
+  "• and {n} more file": [
+    "• y {n} archivo más",
+    "• y {n} archivos más"
+  ],
+  "Restore": "Recuperar",
+  "Discard": "Descartar",
+  "Restoring your work…": "Recuperando tu trabajo…",
+  "“{name}” is no longer in {folder}, so its pages couldn’t be restored.": "«{name}» ya no está en {folder}, así que no se pudieron recuperar sus páginas.",
+  "“{name}” wasn’t a file on this computer (it may have been dropped from another program), so its pages couldn’t be restored.": "«{name}» no era un archivo de este ordenador (puede que se arrastrara desde otro programa), así que no se pudieron recuperar sus páginas.",
+  "“{name}” couldn’t be opened again: it may have been moved, or be in use by another program.": "No se pudo volver a abrir «{name}»: puede que se haya movido o que lo esté usando otro programa.",
+  "“{name}” couldn’t be opened again ({reason}), so its pages couldn’t be restored.": "No se pudo volver a abrir «{name}» ({reason}), así que no se pudieron recuperar sus páginas.",
+  "“{name}” wasn’t opened, so its pages weren’t restored.": "«{name}» no se abrió, así que no se recuperaron sus páginas.",
+  "“{name}” was changed since you were working on it. Check that its pages look right.": "«{name}» ha cambiado desde que trabajabas con él. Comprueba que sus páginas se vean bien.",
+  "Restored {n} page": [
+    "{n} página recuperada",
+    "{n} páginas recuperadas"
+  ],
+  "Restored {n} page.": [
+    "{n} página recuperada.",
+    "{n} páginas recuperadas."
+  ],
+  "{n} page couldn’t be restored.": [
+    "No se pudo recuperar {n} página.",
+    "No se pudieron recuperar {n} páginas."
+  ],
+  "Discard your unsaved work?": "¿Descartar el trabajo sin guardar?",
+  "Once it’s discarded, it can’t be restored. If you keep it, PDF Tool offers it again the next time it starts.": "Una vez descartado, no se puede recuperar. Si lo conservas, PDF Tool te lo ofrecerá de nuevo la próxima vez que se inicie.",
+  "Keep it": "Conservarlo",
+  "Your work was restored": "Tu trabajo se recuperó",
+  "PDF Tool offers it again the next time it starts.": "PDF Tool te lo ofrecerá de nuevo la próxima vez que se inicie.",
+  "The pages that couldn’t be restored won’t be offered again.": "Las páginas que no se pudieron recuperar no se volverán a ofrecer.",
+  "Your work was restored in part": "Tu trabajo se recuperó en parte",
+  "Your work couldn’t be restored": "No se pudo recuperar tu trabajo",
+  "Page {n} can’t be printed.": "No se puede imprimir la página {n}.",
+  "Print": "Imprimir",
+  "Print (Ctrl+P)": "Imprimir (Ctrl+P)",
+  "Print this page…": "Imprimir esta página…",
+  "Print {n} pages…": "Imprimir {n} páginas…",
+  "Getting {n} page ready to print…": [
+    "Preparando {n} página para imprimir…",
+    "Preparando {n} páginas para imprimir…"
+  ],
+  "Sent {n} page to the printer": [
+    "{n} página enviada a la impresora",
+    "{n} páginas enviadas a la impresora"
+  ],
+  "Couldn’t print: {reason}": "No se pudo imprimir: {reason}",
+  "PDF Tool can’t print from here.": "PDF Tool no puede imprimir desde aquí.",
+  "the printer didn’t take the job": "la impresora no aceptó el trabajo",
+  "the printer’s settings can’t be used": "no se pueden usar los ajustes de la impresora"
 };

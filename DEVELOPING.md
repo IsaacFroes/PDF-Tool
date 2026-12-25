@@ -74,6 +74,10 @@ desktop/               PDF Tool as a program, around the page (Electron)
   preload.js           what the page can ask of main.js
   helper.js            talks to the Windows helper
   updates.js           looks for new versions on GitHub, downloads and installs them
+  recovery.js          unsaved work, kept in the settings folder's Recovery to get it back
+                       after a crash: where the files are and what was done to their pages
+  print.js             printing: the pages as pictures in a hidden window, printed through
+                       the system's own dialog
   texts.js             the texts outside the page, in its three languages
 app/                   the web app itself
   index.html           page structure, dialogs and icons
@@ -101,6 +105,7 @@ app/                   the web app itself
                        AES-256) and protecting them (AES-256)
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
+  js/outline.js        bookmarks in the PDFs made: one for each file the pages come from
   js/forms.js          form fields: reading them, filling them in, and keeping them
                        working in the PDFs made from their pages
   js/form-layer.js     the boxes to fill in over a page in the preview
@@ -126,6 +131,9 @@ app/                   the web app itself
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/desktop.js        the program around the page: files it was opened with, its look,
                        saving
+  js/recovery.js       keeping the page list soon after each change, and getting it back
+                       when PDF Tool closed without saving it
+  js/print.js          printing: draws the pages for desktop/print.js
   js/updates.js        what the sidebar says about new versions
   js/i18n.js           the language in use: t() and tn() look texts up; dates, numbers
   js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)

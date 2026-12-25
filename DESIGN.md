@@ -300,7 +300,7 @@ Plain and solid, with one loud exception.
 - **Error:** a Danger line of text under the field. **Disabled:** 50% opacity.
 
 ### Navigation
-The ink bar is the navigation. It holds the brand and logo at the left, file actions (Add files, Blank page), undo/redo, actions on the whole document (Watermark, Split, To images, the shortcuts key, Sign) and Save at the far right, with hairline dividers between groups. Below 1180px, or wherever their labels don't fit, the bar buttons show icons only. Below 560px the name, Blank page and the shortcuts key leave the bar; Blank page stays in the context menu (Add blank page, Insert blank page after).
+The ink bar is the navigation. It holds the brand and logo at the left, file actions (Add files, Blank page), undo/redo, actions on the whole document (Watermark, Split, To images, the shortcuts key, then Print, Sign) and Save at the far right, with hairline dividers between groups. The shortcuts key and Print are bare icon buttons; Print sits with Sign and Save, the ways a document leaves the app. Below 1180px, or wherever their labels don't fit, the bar buttons show icons only. Below 560px the name, Blank page, the shortcuts key and Print leave the bar; Blank page stays in the context menu (Add blank page, Insert blank page after), and Print in the context menu (Print this page…) and on Ctrl+P.
 
 ### Dialogs, menus and toasts
 - **Dialog:** Surface, 12px radius, large shadow, 540px wide (440px small), title at 18px 700, rises in over 160ms. What every use needs comes first, as plain fields; everything else is an option row.

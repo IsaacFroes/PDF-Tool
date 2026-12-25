@@ -26,6 +26,8 @@ Free and open source. No account. Your files are never uploaded.</p>
   **check** the signatures in PDFs you receive.
 - **Make a PDF smaller** to fit an upload limit, or **protect it with a password**.
 - **Add page numbers**, or **turn pages into images** (PNG or JPG).
+- **Print** the pages as you see them, with what you filled in, wrote and erased.
+- **Get your work back** if PDF Tool or the computer closes before you save.
 
 It works the same on Windows, macOS and Linux (signing needs Windows), in English,
 Spanish and Portuguese, in light or dark mode. It brings everything it needs: no
@@ -109,8 +111,8 @@ to switch this off, see **Updates** at the bottom of the sidebar.
 
 ### Put files together into one PDF
 
-1. Click **Add files**, or drag files onto the window: PDFs, images (JPG, PNG, WEBP, GIF
-   or BMP) and Word documents.
+1. Click **Add files**, or drag files onto the window: PDFs, images (JPG, PNG, HEIC, WEBP,
+   GIF or BMP) and Word documents.
 2. Every file gets its own colour, so you can see where each page came from. Drag the
    pages into order, and hover a page to rotate or delete it.
 3. Click **Save PDF**.
@@ -245,6 +247,7 @@ those on the EU Trusted List.
 | --- | --- |
 | **Merge PDFs** | Add several PDFs (button, Ctrl+O, or drag them onto the window) and click **Save PDF**. |
 | **See which file each page comes from** | Every file you add gets a colour, shown along the top of each of its pages and on the file in the sidebar. The first page of each group carries a tab with the file's name; where a group continues on a new row, a short tab marks it. Click a tab to select that whole group of pages. |
+| **Bookmarks for each file** | A PDF saved from several files gets a bookmark for each, named after the file, where its pages start. PDF viewers show them beside the pages, to go from one document to the next. |
 | **Reorder pages** | Drag pages. Select several first (Ctrl/Shift+click) to move them together. You can also use the toolbar arrows, Alt+←/→, or **Move to page number** (M). |
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
@@ -266,7 +269,9 @@ those on the EU Trusted List.
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
+| **Print** | Click the printer at the top (or Ctrl+P) to print every page, or right-click a page and choose **Print this page…** (**Print N pages…** with several selected). Your system's print dialog opens, to choose the printer, the copies and the paper. Each page prints as PDF Tool shows it: turned as it is, with what you filled in, wrote and erased. |
 | **Preview** | Double-click a page (or Enter). Arrow keys flip through pages, and Z shows the page larger or whole. Ctrl+Z and Ctrl+Y there undo and redo only what was done to the page shown. |
+| **Get unsaved work back** | If PDF Tool, or the computer, closes before you've saved (a crash, a power cut), PDF Tool offers your work back the next time it starts: it opens the files again from where they were and does to their pages what you had done. A file that was moved or deleted since can't be opened again, and PDF Tool tells you which. A password-protected PDF asks for its password again. |
 | **Language** | PDF Tool starts in your system's language if it's Spanish or Portuguese, and in English otherwise. Choose another under **Language** at the bottom of the sidebar; PDF Tool restarts in it. |
 | **Light or dark** | PDF Tool follows your system's light or dark mode. Choose one under **Appearance** at the bottom of the sidebar. |
 | **Updates** | PDF Tool looks for a new version once a day. Under **Updates**, at the bottom of the sidebar, you can check at once, or choose **Off**. |
@@ -289,6 +294,21 @@ online only for two things:
 - **New versions**: once a day it asks GitHub whether there's one. GitHub sees your internet
   address, as with any web page you open, and nothing about you or your files is sent.
   Choose **Off** under **Updates**, at the bottom of the sidebar, to stop it.
+
+</details>
+
+<details>
+<summary><b>What does PDF Tool keep on my computer?</b></summary>
+
+Your settings (language, appearance and the choices in its dialogs) and, if you add one,
+a picture of your signature, for next time. While you have unsaved changes, it also keeps
+a note of them, to offer them back if it closes without warning: where each file is, and
+what you did to its pages, including what you typed or wrote on them and pictures of
+signatures. Not the files themselves, and never a password: what you type in a form's
+password fields (which show as dots) is left out too. The note is deleted when you save
+everything or close the window, and it's kept in the **Recovery** folder of PDF Tool's
+settings folder: `%APPDATA%\PDF Tool` on Windows, `~/Library/Application Support/PDF Tool`
+on macOS and `~/.config/PDF Tool` on Linux.
 
 </details>
 
@@ -375,9 +395,10 @@ sign in.
 <details>
 <summary><b>What happens to bookmarks?</b></summary>
 
-The bookmarks (outline) of the PDFs you add aren't carried into the saved file, except
-when you save all of a form's pages in their order, or only add, change or remove a
-PDF's password.
+A PDF saved from several files gets a bookmark for each file, where its pages start. The
+bookmarks (outline) of the PDFs you add aren't carried into it, except when you save all
+of a form's pages in their order, or only add, change or remove a PDF's password: then
+the PDF keeps its own.
 
 </details>
 

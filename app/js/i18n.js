@@ -91,8 +91,9 @@ export const formatBytes = (n) =>
 export const formatDay = (date) => new Date(date).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
 
 /** A day and time, with the time zone. */
-export const formatDateTime = (date) =>
-  new Date(date).toLocaleString(locale, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+/** A date and time, as "25 Dec 2026, 12:13 GMT". zone: false leaves the time zone out, for a time on this computer. */
+export const formatDateTime = (date, { zone = true } = {}) =>
+  new Date(date).toLocaleString(locale, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(zone && { timeZoneName: 'short' }) });
 
 // ---- The page's own texts ----
 

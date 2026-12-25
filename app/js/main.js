@@ -1,6 +1,6 @@
 import { t, tn, keys, lang, LANGUAGES, languageSetting, setLanguageSetting, systemLanguage, formatBytes } from './i18n.js';
 import { $, $$, prefs, clamp, escapeHtml } from './util.js';
-import { state, subscribe, notify, undo, redo, canUndo, canRedo, indexOfPage, pageById, setSelection } from './store.js';
+import { state, subscribe, notify, undo, redo, canUndo, canRedo, indexOfPage, pageById, setSelection, selectedPages } from './store.js';
 import * as actions from './actions.js';
 import { initGrid, renderGrid, navigate, scrollToPage, dropTargetAt, showDropMarker, clearDropMarker } from './grid.js';
 import { loadFiles } from './sources.js';
@@ -8,10 +8,12 @@ import { toast, withBusy, showMenu, confirmDialog, promptDialog } from './ui.js'
 import { openSaveDialog, openSplitDialog, openImagesDialog, openPreview, openHelp, extractSelected } from './dialogs.js';
 import { openWatermarkDialog } from './watermark.js';
 import { openPhotoDialog } from './photo-dialog.js';
+import { canPrint, preparePrinting, sendToPrinter } from './print.js';
 import { DEFAULT_IMAGE_LAYOUT } from './geometry.js';
 import { openSignatures } from './signatures.js';
 import './guard.js';
 import { openedFiles, setWindowLook } from './desktop.js';
+import { keepWork, offerRecovery } from './recovery.js';
 import './updates.js';
 
 const grid = $('#grid');
@@ -156,6 +158,24 @@ $('#btn-redo').addEventListener('click', redo);
 $('#btn-save').addEventListener('click', () => openSaveDialog());
 $('#btn-sign').addEventListener('click', () => openSaveDialog({ sign: true }));
 $('#btn-watermark').addEventListener('click', openWatermarkDialog);
+
+// ---- Printing (only in PDF Tool's own window: see print.js) ----
+
+$('#btn-print').hidden = !canPrint;
+for (const row of document.querySelectorAll('.print-only')) row.hidden = !canPrint;
+$('#btn-print').addEventListener('click', () => printPages(state.pages));
+
+/** Print pages, through the system's print dialog. */
+async function printPages(pages) {
+  if (!canPrint || !pages.length || document.querySelector('dialog[open]')) return;
+  try {
+    const job = await withBusy(tn(pages.length, 'Getting {n} page ready to print…', 'Getting {n} pages ready to print…'), (progress) => preparePrinting(pages, progress));
+    if (await sendToPrinter(job)) toast(tn(pages.length, 'Sent {n} page to the printer', 'Sent {n} pages to the printer'), { type: 'success' });
+  } catch (err) {
+    console.error(err);
+    toast(t('Couldn’t print: {reason}', { reason: err?.message ?? err }), { type: 'error' });
+  }
+}
 
 const topbar = $('.topbar');
 /** Fewer words on the top bar's buttons while they don't fit (see styles.css). */
@@ -361,6 +381,7 @@ function updateChrome() {
   $('#btn-sign').disabled = !total;
   $('#btn-images').disabled = !total;
   $('#btn-watermark').disabled = !total;
+  $('#btn-print').disabled = !total;
   $('#btn-split').disabled = total < 2;
   $('#btn-clear').hidden = !total;
 
@@ -412,6 +433,7 @@ function openContextMenu(x, y, id) {
     { label: t('Insert blank page after'), icon: 'file', action: () => actions.insertBlank(i + 1) },
     '-',
     { label: many ? t('Save selected pages as PDF…') : t('Save this page as PDF…'), icon: 'file-up', shortcut: 'E', action: extractSelected },
+    ...(canPrint ? [{ label: many ? t('Print {n} pages…', { n: count }) : t('Print this page…'), icon: 'printer', action: () => printPages(many ? selectedPages() : [state.pages[i]]) }] : []),
     { label: many ? t('Delete {n} pages', { n: count }) : t('Delete page'), icon: 'trash', shortcut: keys('Del'), danger: true, action: () => deletePages() },
   ]);
 }
@@ -446,6 +468,7 @@ document.addEventListener('keydown', (e) => {
     else if (key === 'd') hasSelection && actions.duplicate();
     else if (key === 's') openSaveDialog();
     else if (key === 'o') chooseFiles();
+    else if (key === 'p') printPages(state.pages);
     else return;
   } else if (e.altKey) {
     const moves = { ArrowLeft: 'left', ArrowUp: 'left', ArrowRight: 'right', ArrowDown: 'right', Home: 'first', End: 'last' };
@@ -517,4 +540,12 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 notify();
-openedFiles((err) => toast(err.message, { type: 'error' })).then((files) => addFiles(files, state.pages.length));
+keepWork();
+// The files PDF Tool was opened with, then unsaved work left by a crash: in this window if
+// it has nothing else, else each in a window of its own.
+openedFiles((err) => toast(err.message, { type: 'error' }))
+  .then(async (files) => {
+    await addFiles(files, state.pages.length);
+    await offerRecovery({ loadFiles, imageLayout: imageLayoutSetting(), here: !files.length });
+  })
+  .catch((err) => console.error(err));
