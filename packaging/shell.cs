@@ -74,7 +74,7 @@ static class FileMenu
     static readonly string[] Types =
     {
         ".pdf",
-        ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".bmp", ".avif",
+        ".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".bmp", ".avif", ".heic", ".heif",
         ".docx", ".docm", ".dotx", ".doc", ".dot", ".odt", ".rtf",
     };
 

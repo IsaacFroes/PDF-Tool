@@ -232,7 +232,7 @@ those on the EU Trusted List.
 | **Reorder pages** | Drag pages. Select several first (Ctrl/Shift+click) to move them together. You can also use the toolbar arrows, Alt+←/→, or **Move to page number** (M). |
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
-| **Images as pages** | Add JPG, PNG, WEBP, GIF or BMP files; each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
+| **Images as pages** | Add JPG, PNG, WEBP, GIF, BMP or HEIC files (the photos of iPhones and many other phones); each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
 | **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. On Windows, if Microsoft Word or LibreOffice happens to be installed, it has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
@@ -456,6 +456,9 @@ How PDF Tool is made, built, tested and translated is in [DEVELOPING.md](DEVELOP
 
 PDF Tool is released under the [MIT License](LICENSE): you can use, change
 and share it freely, keeping its copyright notice. The libraries and fonts it
-includes keep their own licenses, which are in `app/vendor/licenses`. Those of Electron
+includes keep their own licenses, which are in `app/vendor/licenses`. HEIC photos are opened
+with libheif and libde265, which are under the GNU Lesser General Public License, version 3:
+`app/vendor/licenses/libheif-LICENSE.txt` says which versions they are, where their sources
+are, and how to put another build in their place. Those of Electron
 and of Chromium, inside it, come next to the program: `LICENSE.electron.txt` and
 `LICENSES.chromium.html`.

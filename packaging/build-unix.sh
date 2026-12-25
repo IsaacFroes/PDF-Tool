@@ -91,7 +91,7 @@ build_mac() {
     plutil -replace CFBundleDocumentTypes -json '[{
         "CFBundleTypeName": "Documents and images", "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate",
         "LSItemContentTypes": ["com.adobe.pdf", "public.jpeg", "public.png", "com.compuserve.gif", "org.webmproject.webp", "com.microsoft.bmp", "public.avif",
-            "org.openxmlformats.wordprocessingml.document"]
+            "public.heic", "public.heif", "org.openxmlformats.wordprocessingml.document"]
     }]' "$plist"
     # PDF Tool uses none of these.
     for key in NSMicrophoneUsageDescription NSCameraUsageDescription NSBluetoothAlwaysUsageDescription NSBluetoothPeripheralUsageDescription NSAudioCaptureUsageDescription; do
@@ -145,7 +145,7 @@ Icon=pdf-tool
 Terminal=false
 StartupWMClass=PDF Tool
 Categories=Office;
-MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/bmp;image/avif;application/vnd.openxmlformats-officedocument.wordprocessingml.document;
+MimeType=application/pdf;image/jpeg;image/png;image/gif;image/webp;image/bmp;image/avif;image/heic;image/heif;application/vnd.openxmlformats-officedocument.wordprocessingml.document;
 DESKTOP
     cat > "$tree/DEBIAN/control" <<CONTROL
 Package: pdf-tool

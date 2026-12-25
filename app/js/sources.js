@@ -8,11 +8,12 @@ import { formInfo } from './forms.js';
 import { signatureInfo } from './sign.js';
 import { addSource, makePdfPage, makeImagePage } from './store.js';
 import { openSignatures } from './signatures.js';
+import { decodeHeic, isHeic } from './heic.js';
 import { confirmDialog, promptDialog, toast } from './ui.js';
 import { t } from './i18n.js';
 import { canvasToBlob } from './util.js';
 
-const IMAGE_EXT = /\.(jpe?g|jfif|png|gif|webp|bmp|avif|svg|ico)$/i;
+const IMAGE_EXT = /\.(jpe?g|jfif|png|gif|webp|bmp|avif|heic|heif|hif|svg|ico)$/i;
 
 export function fileKind(file) {
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) return 'pdf';
@@ -193,6 +194,8 @@ async function unlockPdf(bytes, name) {
 
 async function loadImage(file, layout) {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // Chromium can't show HEIC photos: they're decoded here and kept as JPEG.
+  if (isHeic(bytes)) return loadHeic(file, bytes, layout);
   const img = await decodeImage(file);
   const mime = sniffImageType(bytes);
   const width = img.naturalWidth;
@@ -207,6 +210,16 @@ async function loadImage(file, layout) {
   else embed = await reencode(img, /\.svg$/i.test(file.name) || file.type === 'image/svg+xml');
 
   const source = addSource({ kind: 'image', name: file.name, size: file.size, img, width, height, embed });
+  return makeImagePage(source, layout);
+}
+
+async function loadHeic(file, bytes, layout) {
+  const canvas = await decodeHeic(bytes);
+  const blob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+  canvas.width = canvas.height = 0;
+  const img = await decodeImage(blob);
+  const embed = { bytes: new Uint8Array(await blob.arrayBuffer()), format: 'jpg' };
+  const source = addSource({ kind: 'image', name: file.name, size: file.size, img, width: img.naturalWidth, height: img.naturalHeight, embed });
   return makeImagePage(source, layout);
 }
 

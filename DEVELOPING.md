@@ -84,6 +84,8 @@ app/                   the web app itself
   js/actions.js        page-list edits (move, rotate, duplicate…)
   js/grid.js           the page grid, selection and drag-to-reorder
   js/sources.js        opening PDFs, images and Word documents (asks for passwords)
+  js/heic.js           HEIC and HEIF photos: told by their bytes, decoded by libheif in
+                       a worker (js/heic-worker.js)
   js/documents.js      Word documents to PDF: through Word or LibreOffice when the
                        helper has them, else docx-pdf.js
   js/docx-pdf.js       PDF Tool's own .docx converter: docx-preview lays the document
@@ -124,7 +126,9 @@ app/                   the web app itself
   js/locales/          es.js (Spanish, Spain) and pt-BR.js (Portuguese, Brazil)
   vendor/              pdf.js 4.10.38, pdf-lib 1.17.1, SortableJS 1.15.6, JSZip 3.10.1,
                        docx-preview 0.4.1, @pdf-lib/fontkit 1.1.1 (with one fix, see
-                       its licence file), and in vendor/fonts the Carlito, Caladea
+                       its licence file), libheif 1.23.7 with libde265 1.0.15 as
+                       WebAssembly (in vendor/libheif, under the LGPL 3: see its
+                       licence file), and in vendor/fonts the Carlito, Caladea
                        and Liberation fonts and, in vendor/fonts/ui, Archivo, the
                        app's own typeface (licences in vendor/licenses)
 packaging/
