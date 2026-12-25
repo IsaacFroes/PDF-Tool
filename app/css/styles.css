@@ -986,7 +986,13 @@ label.option-line option { color: var(--text); background: var(--surface); font-
 .cert-list .badge.dnie { background: var(--select-soft); color: var(--select); }
 .cert-status { padding: 10px 12px; background: var(--panel); color: var(--text-2); font-size: 13px; }
 .cert-status.error { color: var(--danger); }
-input[type="file"] { font-size: 13px; min-width: 0; max-width: 100%; }
+.file-pick { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 34px; }
+.file-pick .btn { flex: none; }
+.file-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  min-width: 0; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; color: var(--text);
+}
+.file-name.unset { color: var(--text-3); }
 select:disabled { opacity: 0.5; }
 .sign-note { margin: 0; padding: 9px 12px; border-radius: var(--radius); background: var(--select-soft); font-size: 13px; }
 .sign-note.warning { background: var(--danger-soft); }

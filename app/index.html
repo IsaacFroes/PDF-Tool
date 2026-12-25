@@ -223,16 +223,24 @@
         <input type="checkbox" id="sign-on" hidden>
         <div class="sign-options" id="sign-options" hidden>
           <section class="sign-part" aria-labelledby="sign-cert-title">
-            <div class="sign-head">
+            <div class="sign-head" id="sign-cert-head">
               <span class="field-label" id="sign-cert-title">Certificate</span>
               <button class="btn ghost sm" type="button" id="sign-refresh" title="Look for certificates again, for example after inserting a card"><svg class="icon"><use href="#i-refresh"/></svg>Refresh</button>
             </div>
             <div class="cert-list" id="cert-list"></div>
             <div class="row" id="cert-file" hidden>
-              <label class="field"><span>Certificate file</span><input type="file" id="pfx-file" accept=".pfx,.p12,application/x-pkcs12"></label>
+              <div class="field" role="group" aria-labelledby="pfx-label">
+                <span id="pfx-label">Certificate file</span>
+                <div class="file-pick">
+                  <button class="btn sm" type="button" id="pfx-choose" aria-describedby="pfx-name"><svg class="icon"><use href="#i-file"/></svg>Choose file…</button>
+                  <span class="file-name" id="pfx-name">No file chosen</span>
+                </div>
+                <input type="file" id="pfx-file" accept=".pfx,.p12,application/x-pkcs12" hidden>
+              </div>
               <label class="field"><span>Password</span><input type="password" id="pfx-password" autocomplete="off"></label>
             </div>
             <p class="hint" id="sign-card-hint" hidden>DNIe or another ID card? Put it in the reader and click Refresh.</p>
+            <p class="hint" id="sign-file-hint" hidden></p>
             <p class="sign-note" id="sign-note" hidden></p>
           </section>
           <section class="sign-part" aria-labelledby="sign-stamp-title">

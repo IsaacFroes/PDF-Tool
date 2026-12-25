@@ -604,10 +604,15 @@ const signEls = {
   stop: $('#sign-stop'),
   more: $('#more-group'),
   cardHint: $('#sign-card-hint'),
+  fileHint: $('#sign-file-hint'),
   refresh: $('#sign-refresh'),
+  certHead: $('#sign-cert-head'),
   list: $('#cert-list'),
   file: $('#cert-file'),
   pfx: $('#pfx-file'),
+  pfxLabel: $('#pfx-label'),
+  pfxChoose: $('#pfx-choose'),
+  pfxName: $('#pfx-name'),
   password: $('#pfx-password'),
   note: $('#sign-note'),
   fieldRow: $('#sign-field-row'),
@@ -708,7 +713,11 @@ function updateOptionValues() {
   showValue($('#more-value'), names || t('Password, file size, page numbers…'), set.length);
 }
 
-const chosenCertificate = () => signEls.list.querySelector('input[name="sign-cert"]:checked')?.value ?? null;
+const chosenCertificate = () =>
+  signEls.list.querySelector('input[name="sign-cert"]:checked')?.value ?? (filesOnly() ? 'file' : null);
+
+/** Where only certificate files sign (macOS and Linux), there's no list to choose from. */
+const filesOnly = () => !certs.store && !certs.list.length;
 
 /** What the stamp shows, as ticked in the dialog. */
 const stampShow = () => Object.fromEntries(signEls.show.map((box) => [box.value, box.checked]));
@@ -947,10 +956,20 @@ function renderCertificates() {
   const box = signEls.list;
   box.replaceChildren();
   signEls.cardHint.hidden = certs.status !== 'ready' || !certs.store || certs.list.some(isCardSigner);
-  // Nothing to look for again where only certificate files sign. Focus on it (the first time
-  // signing is turned on, before that's known) goes on to the certificate choice.
-  const refocus = !certs.store && document.activeElement === signEls.refresh;
-  signEls.refresh.hidden = !certs.store;
+  // Where only certificate files sign, the file and its password are all there is: no list,
+  // nothing to look for again, and the file's own label is the heading. Focus on Refresh (the
+  // first time signing is turned on, before that's known) goes on to choosing the file.
+  const only = filesOnly();
+  const refocus = only && document.activeElement === signEls.refresh;
+  signEls.refresh.hidden = signEls.certHead.hidden = box.hidden = only;
+  signEls.fileHint.hidden = !only;
+  signEls.fileHint.textContent = only ? t('Sign with your certificate file. Certificates installed on the computer and ID cards can only be used in PDF Tool for Windows.') : '';
+  signEls.pfxLabel.textContent = only ? t('Certificate file (.pfx or .p12)') : t('Certificate file');
+  if (only) {
+    syncSignControls();
+    if (refocus) signEls.pfxChoose.focus({ preventScroll: true });
+    return;
+  }
   if (certs.status === 'loading' || certs.status === 'unsupported' || certs.status === 'error') {
     const note = document.createElement('div');
     note.className = `cert-status${certs.status === 'loading' ? '' : ' error'}`;
@@ -963,9 +982,7 @@ function renderCertificates() {
   } else if (!certs.list.length) {
     const note = document.createElement('div');
     note.className = 'cert-status';
-    note.textContent = certs.store
-      ? t('No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.')
-      : t('Sign with your certificate file. Certificates installed on the computer and ID cards can only be used in PDF Tool for Windows.');
+    note.textContent = t('No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.');
     box.append(note);
   }
 
@@ -973,7 +990,7 @@ function renderCertificates() {
   const usable = certs.list.filter((c) => isCurrent(c));
   const pick =
     [chosen, saved].find((id) => id && (id === 'file' || usable.some((c) => c.id === id))) ??
-    usable.find((c) => c.purpose !== 'authentication')?.id ?? usable[0]?.id ?? (certs.store ? null : 'file');
+    usable.find((c) => c.purpose !== 'authentication')?.id ?? usable[0]?.id ?? null;
 
   const choices = [
     ...certs.list.map((c) => ({ value: c.id, name: c.name, badge: BADGES[c.kind] && t(BADGES[c.kind]), dnie: c.kind === 'dnie', detail: describeCertificate(c), disabled: !isCurrent(c) })),
@@ -999,7 +1016,6 @@ function renderCertificates() {
     }
     box.append(label);
   }
-  if (refocus) box.querySelector('input:checked, input')?.focus({ preventScroll: true });
   syncSignControls();
 }
 
@@ -1023,12 +1039,16 @@ async function prepareSigning(pages, saveOptions, fields = []) {
   let signer;
   if (choice === 'file') {
     const file = signEls.pfx.files[0];
-    if (!file) return failSigning(t('Choose the certificate file (.pfx or .p12).'));
+    if (!file) return failSigning(t('Choose the certificate file (.pfx or .p12).'), signEls.pfxChoose);
     signEls.ok.disabled = true;
     try {
       signer = await openCertificateFile(file, signEls.password.value);
     } catch (err) {
-      return failSigning(err.message);
+      // Straight back to what to change: the password, ready to type again, or the file.
+      const wrong = err.code === 'password';
+      failSigning(err.message, wrong ? signEls.password : signEls.pfxChoose);
+      if (wrong) signEls.password.select();
+      return null;
     } finally {
       signEls.ok.disabled = false;
     }
@@ -1123,8 +1143,8 @@ function setSigning(on) {
   signEls.on.dispatchEvent(new Event('change'));
   // The button clicked is gone: go on from what replaces it.
   if (on) saveDlg.querySelector('.dialog-body').scrollTo(0, 0);
-  // Where Refresh isn't shown (only certificate files sign), the first choice of certificate.
-  const first = signEls.refresh.hidden ? signEls.list.querySelector('input:checked, input') : signEls.refresh;
+  // Where Refresh isn't shown (only certificate files sign), choosing the file.
+  const first = signEls.refresh.hidden ? signEls.pfxChoose : signEls.refresh;
   (on ? first : signEls.start)?.focus({ preventScroll: true });
 }
 signEls.start.addEventListener('click', () => setSigning(true));
@@ -1145,6 +1165,18 @@ signEls.list.addEventListener('change', () => {
   syncSignControls();
 });
 signEls.refresh.addEventListener('click', loadCertificates);
+signEls.pfxChoose.addEventListener('click', () => signEls.pfx.click());
+signEls.pfx.addEventListener('change', () => {
+  showPfxName();
+  showSignError(null);
+});
+function showPfxName() {
+  const file = signEls.pfx.files[0];
+  signEls.pfxName.textContent = file ? file.name : t('No file chosen');
+  signEls.pfxName.title = file?.name ?? '';
+  signEls.pfxName.classList.toggle('unset', !file);
+}
+showPfxName();
 saveDlg.addEventListener('close', () => {
   // Don't keep a certificate file's password, or the PDF's, around.
   signEls.password.value = '';
