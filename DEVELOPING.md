@@ -105,7 +105,7 @@ app/                   the web app itself
                        AES-256) and protecting them (AES-256)
   js/render.js         drawing pages and thumbnails
   js/export.js         building PDFs, page numbers, split plans, images
-  js/outline.js        bookmarks in the PDFs made: one for each file the pages come from
+  js/outline.js        bookmarks in the PDFs made: the files' own, and one for each file
   js/forms.js          form fields: reading them, filling them in, and keeping them
                        working in the PDFs made from their pages
   js/form-layer.js     the boxes to fill in over a page in the preview

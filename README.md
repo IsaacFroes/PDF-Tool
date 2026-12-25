@@ -247,7 +247,7 @@ those on the EU Trusted List.
 | --- | --- |
 | **Merge PDFs** | Add several PDFs (button, Ctrl+O, or drag them onto the window) and click **Save PDF**. |
 | **See which file each page comes from** | Every file you add gets a colour, shown along the top of each of its pages and on the file in the sidebar. The first page of each group carries a tab with the file's name; where a group continues on a new row, a short tab marks it. Click a tab to select that whole group of pages. |
-| **Bookmarks for each file** | A PDF saved from several files gets a bookmark for each, named after the file, where its pages start. PDF viewers show them beside the pages, to go from one document to the next. |
+| **Bookmarks** | The bookmarks of the PDFs you add stay in the PDF you save, and go to where their pages are now (one to a page you deleted is left out). A PDF saved from several files also gets a bookmark for each file, named after it, where its pages start, with that file's own bookmarks inside it. PDF viewers show them beside the pages. |
 | **Reorder pages** | Drag pages. Select several first (Ctrl/Shift+click) to move them together. You can also use the toolbar arrows, Alt+←/→, or **Move to page number** (M). |
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
@@ -396,10 +396,9 @@ sign in.
 <details>
 <summary><b>What happens to bookmarks?</b></summary>
 
-A PDF saved from several files gets a bookmark for each file, where its pages start. The
-bookmarks (outline) of the PDFs you add aren't carried into it, except when you save all
-of a form's pages in their order, or only add, change or remove a PDF's password: then
-the PDF keeps its own.
+They're kept. Each one goes to where its page is in the PDF you save, and one to a page
+you deleted is left out. A PDF saved from several files also gets a bookmark for each
+file, where its pages start, with that file's own bookmarks inside it.
 
 </details>
 

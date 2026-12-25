@@ -14,7 +14,7 @@
 
 import { PDFDocument, PDFName, PDFNumber, PDFArray, PDFDict, PDFRawStream, PDFRef, decodePDFRawStream } from '../vendor/pdf-lib.esm.min.js';
 import { openPdf } from './pdfjs.js';
-import { addFileBookmarks, readBookmarks } from './outline.js';
+import { addBookmarks, readOutline } from './outline.js';
 
 /** Image steps, best first: the longest side an image keeps (pixels), and the JPEG quality. */
 const IMAGE_STEPS = [
@@ -68,7 +68,6 @@ export class Shrinker {
       await packStreams(doc);
       this.packed = await save(doc);
       this.images = findImages(doc);
-      this.bookmarks = readBookmarks(doc); // a PDF of its pages as images gets them too
       this.smallest = Math.min(this.smallest, this.packed.length);
     }
     if (this.packed.length <= maxBytes) return { bytes: this.packed, how: 'packed' };
@@ -98,7 +97,7 @@ export class Shrinker {
     this.pagesAllowed ??= !!this.allowPages && !!(await this.allowPages(this.smallest));
     if (!this.pagesAllowed) throw new SizeError(this.smallest);
     this.pages ??= await renderPages(this.packed, onProgress, labels);
-    const out = await pagesPdf(this.pages, maxBytes, onProgress, labels, this.bookmarks);
+    const out = await pagesPdf(this.pages, maxBytes, onProgress, labels);
     this.smallest = Math.min(this.smallest, out.length);
     if (out.length > maxBytes) throw new SizeError(this.smallest);
     return { bytes: out, how: 'pages' };
@@ -409,6 +408,7 @@ async function renderPages(bytes, onProgress, labels) {
     const info = await pdf.getMetadata().catch(() => null);
     pages.title = info?.info?.Title ?? '';
     pages.author = info?.info?.Author ?? '';
+    pages.outline = await readOutline(pdf);
   } finally {
     pdf.destroy();
   }
@@ -416,7 +416,7 @@ async function renderPages(bytes, onProgress, labels) {
 }
 
 /** A PDF of the rendered pages, at the best step that fits (or the last), with the bookmarks (see outline.js). */
-async function pagesPdf(pages, maxBytes, onProgress, labels, bookmarks = []) {
+async function pagesPdf(pages, maxBytes, onProgress, labels) {
   const overhead = 2048 + pages.length * 400;
   let s = PAGE_STEPS.findIndex((_, k) => pages.reduce((n, p) => n + p.steps[k].size, overhead) <= maxBytes * 0.99);
   if (s < 0) s = PAGE_STEPS.length - 1;
@@ -429,7 +429,8 @@ async function pagesPdf(pages, maxBytes, onProgress, labels, bookmarks = []) {
       const image = await doc.embedJpg(new Uint8Array(await p.steps[s].arrayBuffer()));
       doc.addPage([p.width, p.height]).drawImage(image, { x: 0, y: 0, width: p.width, height: p.height });
     }
-    addFileBookmarks(doc, bookmarks);
+    // Each goes to the top of its page: the pages are pictures now.
+    addBookmarks(doc, pages.outline, { places: false });
     const out = await save(doc);
     if (out.length <= maxBytes || s === PAGE_STEPS.length - 1) return out;
   }
