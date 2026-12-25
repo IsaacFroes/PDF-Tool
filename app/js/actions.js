@@ -42,6 +42,22 @@ export function setAdded(id, items) {
   }));
 }
 
+/**
+ * Put a watermark on pages, in place of any they have: { text, layout, opacity } (see
+ * added.js), upright as each page is shown. null takes it off.
+ */
+export function setWatermark(ids, watermark) {
+  const target = new Set(ids);
+  const isWatermark = (item) => item.kind === 'watermark';
+  commit(state.pages.map((p) => {
+    if (!target.has(p.id) || (!watermark && !p.added?.some(isWatermark))) return p;
+    const items = (p.added ?? []).filter((item) => !isWatermark(item));
+    if (watermark) items.push({ kind: 'watermark', ...watermark, turn: p.rotation });
+    const { added, ...rest } = p;
+    return items.length ? { ...rest, added: items } : rest;
+  }));
+}
+
 export function remove(ids) {
   const target = targetSet(ids);
   if (!target.size) return 0;

@@ -32,6 +32,8 @@ colors:
   divider-teal: "#00796b"
   divider-orange: "#c2560c"
   divider-magenta: "#ad1457"
+  watermark-grey: "#808080"
+  watermark-red: "#c62828"
   ink-bar-dark: "#141619"
   desk-dark: "#2c3037"
   panel-dark: "#1d2025"
@@ -195,6 +197,9 @@ A neutral paper-and-ink base with one amber action colour, one selection blue, a
 - **Text / Secondary / Muted** (`text`, `text-secondary`, `text-muted`; dark `text-dark` and its family): three steps of ink.
 - **Danger, Success, Warning** (`danger`, `success`, `warning`): messages and destructive actions only.
 
+### Ink on the page
+- **Watermark Grey, Watermark Red** (`watermark-grey`, `watermark-red`), with Selection Blue: the three colours a watermark can be, which go into the saved PDF, so they're fixed in both modes. In the chrome they appear only as the dots that choose them. What's written on a page is black (`#000`).
+
 ### Named Rules
 **The One Meaning Rule.** A divider colour means "pages from this file" and nothing else: never status, never decoration, never a category. Anything that is not a file's identity stays neutral, amber or blue.
 
@@ -233,7 +238,7 @@ The desk is a page grid with fixed-width columns (thumbnail size plus 26px), a 3
 The status bar holds the totals at the left, then the tip (the first thing cut when space runs out), and the "free, open source, no account" line at the right at every width.
 
 Breakpoints:
-- **1180px:** the bar buttons drop their labels and the tip goes.
+- **1180px:** the bar buttons drop their labels and the tip goes. Where the labels don't fit at a wider width, as in Spanish or Portuguese, the bar drops them anyway, and then takes the 560px form of the bar if it must: it measures itself, so no language overflows it.
 - **860px:** the sidebar becomes a drawer behind a scrim and the zoom slider goes.
 - **560px:** two page columns fill the width, the eleven page actions share one row, the status line takes its short form ("Free · Open source · No account"), and hover-only card actions give way to the toolbar.
 
@@ -295,12 +300,13 @@ Plain and solid, with one loud exception.
 - **Error:** a Danger line of text under the field. **Disabled:** 50% opacity.
 
 ### Navigation
-The ink bar is the navigation. It holds the brand and logo at the left, file actions (Add files, Blank page), undo/redo, output actions (Split, To images, the shortcuts key, Sign) and Save at the far right, with hairline dividers between groups. Below 1180px the bar buttons show icons only. Below 560px the name, Blank page and the shortcuts key leave the bar; Blank page stays in the context menu (Add blank page, Insert blank page after).
+The ink bar is the navigation. It holds the brand and logo at the left, file actions (Add files, Blank page), undo/redo, actions on the whole document (Watermark, Split, To images, the shortcuts key, Sign) and Save at the far right, with hairline dividers between groups. Below 1180px, or wherever their labels don't fit, the bar buttons show icons only. Below 560px the name, Blank page and the shortcuts key leave the bar; Blank page stays in the context menu (Add blank page, Insert blank page after).
 
 ### Dialogs, menus and toasts
 - **Dialog:** Surface, 12px radius, large shadow, 540px wide (440px small), title at 18px 700, rises in over 160ms. What every use needs comes first, as plain fields; everything else is an option row.
 - **Option rows:** a flat list on hairline rules, 39px a row: a drawn chevron, the name in 600, and at the far right what it's set to ("No", "Up to 10 MB", "Name, Date, Time"). The value is Text Muted at its default and Text 600 once it changes what is saved. A row opens in place, its content indented under the name; rows start closed. A choice with nothing more to set is a borderless list in the row itself. No boxes around rows, and no boxes inside them.
 - **One dialog, two jobs:** saving lists its options directly. Signing puts the certificate and the stamp first, then the signature's rows, and gathers the rest in one "More options" row that names what is set in it.
+- **Watermark dialog:** 720px wide, the first page it goes on at the left (the page drawn white with the sheet shadow on the desk colour, its number under it) and the plain fields at the right: Text, Layout, Colour (three radios with a 12px dot each: mid grey `#808080`, red `#c62828`, Selection Blue), Strength, Pages, and one line saying that editing software can take a watermark off. The page redraws as anything changes. Below 640px the page goes above the fields. When the pages have a watermark already, the dialog opens with it, the main button says "Change watermark", and "Remove watermark" sits at the left of the footer.
 - **Context menu:** Surface, 8px radius, medium shadow, an optional Label Caps group label, 16px icons, shortcuts right-aligned in Text Muted.
 - **Toast:** the ink bar's colours in light mode and light paper (`#f1f0ec`, ink text) in dark mode, so it always contrasts with the desk. 8px radius, slides in over 200ms. Errors are Danger with white text.
 

@@ -19,6 +19,8 @@ Free and open source. No account. Your files are never uploaded.</p>
   a cross, and a picture of your signature.
 - **Erase** part of a page, such as a name or an account number: it's left out of the PDF
   you save, not just covered.
+- **Add a watermark** across the pages, such as "Copy for the rental application only" on
+  a copy of your ID.
 - **Sign** with your digital certificate or an ID card such as the Spanish DNIe, and
   **check** the signatures in PDFs you receive.
 - **Make a PDF smaller** to fit an upload limit, or **protect it with a password**.
@@ -191,6 +193,19 @@ piece of text the eraser touched, which is left out whole. Your original file do
 Form fields stay where they are, with what's typed in them, and keep working. To remove what's
 in one, clear it.
 
+### Add a watermark
+
+![PDF Tool's Watermark dialog, with "Copy for the rental application only" repeated across an invoice](docs/images/watermark.png)
+
+1. Click **Watermark** at the top.
+2. Type the words, such as *Copy for the rental application only*. Choose whether they're
+   repeated all over the page or go once across the middle, their colour, and how strong.
+3. Choose **All pages** or **Selected pages only**, and click **Add watermark**.
+
+A watermark makes a copy harder to use for anything else, but it isn't a lock: software for
+editing PDFs can take it off. To change it, click **Watermark** again; **Remove watermark**
+takes it off.
+
 ### Split a PDF, or save some of its pages
 
 Click **Split** and choose how: every few pages, ranges such as `1-3, 4, 5-`, or before
@@ -222,6 +237,7 @@ those on the EU Trusted List.
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
 | **Write on a page** | Right-click a page and choose **Write on the page…**, or press W in the preview. T writes text, D today's date, V a tick, X a cross and S your signature (drawn, or a picture of it). Click what you wrote to choose it: drag it to move it, drag its corner or press + and − to resize it, the arrow keys nudge it, and Delete removes it. Double-click text (or press Enter) to change it. It's saved as part of the page, over what was erased, and under form fields, as PDF viewers show them. Text uses Liberation Sans (like Arial), which writes Latin, Greek and Cyrillic letters. |
+| **Watermark** | Click **Watermark** at the top, or right-click a page and choose **Watermark…**. Type the words, choose whether they're repeated all over the page or go once across the middle, grey, red or blue, how strong, and which pages. It rises across each page as it's shown, and turns with it. It's drawn as outlines, so searching the PDF doesn't find it and copying its text leaves it out. Open it again to change it, or click **Remove watermark**. |
 | **Erase part of a page** | Right-click a page and choose **Erase part of the page…**, or press E in the preview. B erases with a box and C with a circle, whose size changes with + and −. Comments and links the eraser touches go too. Form fields always stay, and can still be filled in and signed in. |
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |

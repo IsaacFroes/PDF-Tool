@@ -36,7 +36,7 @@ function baseName() {
   return ids.size ? t('merged') : t('document');
 }
 
-function setScopeControls(prefix) {
+export function setScopeControls(prefix) {
   const total = state.pages.length;
   const sel = state.selection.size;
   $(`#${prefix}-count-all`).textContent = `(${total})`;
@@ -1837,7 +1837,9 @@ async function renderPreview() {
   };
   try {
     const source = state.sources.get(page.sourceId);
-    const written = async () => (page.added ? (await prepareItems(page.added), page.added.map(itemBox)) : []);
+    const written = async () => (page.added ? (await prepareItems(page.added), page.added.filter((item) => item.kind !== 'watermark').map(itemBox)) : []);
+    // Erasing goes over a watermark as it's shown, which is over all the page.
+    const marked = page.added?.some((item) => item.kind === 'watermark') ?? false;
     const [canvas, fields, boxes, writtenBoxes] = await Promise.all([
       draw(), fieldsToFill(page), page.type === 'pdf' ? fieldBoxes(source, page.index) : [], written(),
     ]);
@@ -1869,7 +1871,7 @@ async function renderPreview() {
       redraw: renderPreview,
       onErased: (change, { overWritten }) => {
         quietly(change);
-        if (page.type === 'pdf' || overWritten) showUnderFields(page.id, sheet, draw, () => token === previewToken, overWritten);
+        if (page.type === 'pdf' || overWritten || marked) showUnderFields(page.id, sheet, draw, () => token === previewToken, overWritten || marked);
       },
     });
     writerPage(page, sheet, { onChange: quietly });
@@ -1880,7 +1882,8 @@ async function renderPreview() {
 
 /**
  * Draw the page again if something was just erased under its form fields, or under
- * what's written on it (overWritten): the eraser leaves them out of what it paints.
+ * what's written on it or its watermark (overWritten): the eraser leaves the fields and
+ * what's written out of what it paints, and paints over the watermark.
  */
 async function showUnderFields(id, sheet, draw, current, overWritten = false) {
   try {

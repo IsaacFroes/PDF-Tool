@@ -30,7 +30,7 @@ function limitScale(w, h, scale) {
  * Draw a page onto a new canvas. scale is pixels per PDF point; rotation is
  * applied on top of the page's own orientation. bare: a page with something
  * erased without the form fields, links and comments it still has, nor what's
- * written on it. added: false to leave out what's written on it.
+ * written on it. added: false to leave out what's written on it, its watermark too.
  */
 export async function renderPage(page, { scale, rotation = 0, bare = false, added = true }) {
   const source = page.sourceId ? state.sources.get(page.sourceId) : null;

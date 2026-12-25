@@ -6,6 +6,7 @@ import { initGrid, renderGrid, navigate, scrollToPage, dropTargetAt, showDropMar
 import { loadFiles } from './sources.js';
 import { toast, withBusy, showMenu, confirmDialog, promptDialog } from './ui.js';
 import { openSaveDialog, openSplitDialog, openImagesDialog, openPreview, openHelp, extractSelected } from './dialogs.js';
+import { openWatermarkDialog } from './watermark.js';
 import { DEFAULT_IMAGE_LAYOUT } from './geometry.js';
 import { openSignatures } from './signatures.js';
 import './guard.js';
@@ -153,6 +154,19 @@ $('#btn-undo').addEventListener('click', undo);
 $('#btn-redo').addEventListener('click', redo);
 $('#btn-save').addEventListener('click', () => openSaveDialog());
 $('#btn-sign').addEventListener('click', () => openSaveDialog({ sign: true }));
+$('#btn-watermark').addEventListener('click', openWatermarkDialog);
+
+const topbar = $('.topbar');
+/** Fewer words on the top bar's buttons while they don't fit (see styles.css). */
+function fitTopbar() {
+  topbar.classList.remove('tight', 'tighter');
+  for (const level of ['tight', 'tighter']) {
+    if (topbar.scrollWidth <= topbar.clientWidth) break;
+    topbar.classList.add(level);
+  }
+}
+new ResizeObserver(fitTopbar).observe(topbar);
+document.fonts.ready.then(fitTopbar);
 $('#btn-split').addEventListener('click', openSplitDialog);
 $('#btn-images').addEventListener('click', openImagesDialog);
 $('#btn-help').addEventListener('click', openHelp);
@@ -345,6 +359,7 @@ function updateChrome() {
   $('#btn-save').disabled = !total;
   $('#btn-sign').disabled = !total;
   $('#btn-images').disabled = !total;
+  $('#btn-watermark').disabled = !total;
   $('#btn-split').disabled = total < 2;
   $('#btn-clear').hidden = !total;
 
@@ -383,6 +398,7 @@ function openContextMenu(x, y, id) {
     { label: previewLabel(state.pages[i]), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
     { label: t('Write on the page…'), icon: 'pen', action: () => openPreview(id, { write: true }) },
     ...(state.pages[i].type === 'blank' ? [] : [{ label: t('Erase part of the page…'), icon: 'eraser', action: () => openPreview(id, { erase: true }) }]),
+    { label: t('Watermark…'), icon: 'droplet', action: openWatermarkDialog },
     '-',
     { label: t('Rotate right'), icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },
     { label: t('Rotate left'), icon: 'rotate-ccw', shortcut: keys('Shift+R'), action: () => actions.rotate(-90) },

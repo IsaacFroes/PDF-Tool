@@ -42,7 +42,7 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
       if (p.added) {
         // The page as pdf.js shows it, which is how the app has it, from its own points.
         const viewport = (await source.pdf.getPage(p.index + 1)).getViewport({ scale: 1 });
-        await drawAddedPdf(out, page, p.added, inverse(viewport.transform));
+        await drawAddedPdf(out, page, p.added, inverse(viewport.transform), [p.w, p.h]);
       }
       page.setRotation(degrees(normAngle(page.getRotation().angle + p.rotation)));
     } else if (p.type === 'pdf') {
@@ -51,7 +51,7 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
       const image = await out.embedJpg(await canvasBytes(canvas, 'image/jpeg', 0.9));
       const page = out.addPage([p.w, p.h]);
       page.drawImage(image, { x: 0, y: 0, width: p.w, height: p.h });
-      if (p.added) await drawAddedPdf(out, page, p.added, flipped(p.h));
+      if (p.added) await drawAddedPdf(out, page, p.added, flipped(p.h), [p.w, p.h]);
       page.setRotation(degrees(p.rotation));
     } else if (p.type === 'image') {
       let image = p.erased ? await erasedImage(out, p, source) : embeddedImages.get(source.id);
@@ -62,11 +62,11 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
       const box = imageLayout(source.width, source.height, p.layout);
       const page = out.addPage([box.pw, box.ph]);
       page.drawImage(image, { x: box.x, y: box.y, width: box.w, height: box.h });
-      if (p.added) await drawAddedPdf(out, page, p.added, flipped(box.ph));
+      if (p.added) await drawAddedPdf(out, page, p.added, flipped(box.ph), [p.w, p.h]);
       page.setRotation(degrees(p.rotation));
     } else {
       const page = out.addPage([p.w, p.h]);
-      if (p.added) await drawAddedPdf(out, page, p.added, flipped(p.h));
+      if (p.added) await drawAddedPdf(out, page, p.added, flipped(p.h), [p.w, p.h]);
       page.setRotation(degrees(p.rotation));
     }
   }

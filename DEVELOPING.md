@@ -97,10 +97,12 @@ app/                   the web app itself
   js/forms.js          form fields: reading them, filling them in, and keeping them
                        working in the PDFs made from their pages
   js/form-layer.js     the boxes to fill in over a page in the preview
-  js/added.js          what's written on a page: its size and place, drawing it on a
-                       canvas, and in a PDF as text, lines and pictures
+  js/added.js          what's written on a page, and its watermark: their size and
+                       place, drawing them on a canvas, and in a PDF as text, lines,
+                       pictures and outlines
   js/writer.js         writing in the preview: text, the date, a tick or a cross, and
                        a signature; choosing, moving, resizing and changing it
+  js/watermark.js      the Watermark dialog: words across pages (drawn by added.js)
   js/erase.js          the parts erased of a page: painting them, and what they touch
   js/eraser.js         the eraser in the preview: box, circle and its size
   js/flatten.js        an erased page in a saved PDF: a picture of what's left, with

@@ -176,6 +176,7 @@ a { color: var(--select); text-underline-offset: 2px; }
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0; /* as wide as the window, to tell when its buttons don't fit (main.js) */
   padding: 10px 16px;
   background: var(--bar);
   color: var(--bar-text);
@@ -188,6 +189,7 @@ a { color: var(--select); text-underline-offset: 2px; }
   font-size: 17px;
   letter-spacing: -0.01em;
   margin-right: auto;
+  white-space: nowrap;
 }
 .brand .logo { width: 22px; height: 26px; flex: none; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; }
@@ -1056,6 +1058,20 @@ select:disabled { opacity: 0.5; }
 .sig-badge .icon { width: 13px; height: 13px; }
 
 /* Placing the signature */
+/* Watermark: the first page it goes on, beside what it's made of. */
+.dialog.watermark { width: min(720px, calc(100vw - 32px)); }
+.wm-body { grid-template-columns: 250px minmax(0, 1fr); gap: 22px; align-items: start; }
+.wm-look { display: grid; gap: 8px; margin: 0; }
+.wm-stage { display: grid; place-items: center; height: 300px; border-radius: var(--radius); background: var(--bg); }
+.wm-stage canvas { display: block; background: #fff; box-shadow: var(--sheet-shadow); }
+.wm-look figcaption { text-align: center; }
+.wm-fields { display: grid; gap: 16px; min-width: 0; }
+.wm-fields .field-error { margin-top: -10px; }
+.wm-dot { width: 12px; height: 12px; border-radius: 50%; }
+.wm-dot.grey { background: #808080; }
+.wm-dot.red { background: #c62828; }
+.wm-dot.blue { background: #1f4e9c; }
+.dialog footer #wm-remove { margin-right: auto; }
 .dialog.place { width: min(780px, calc(100vw - 32px)); }
 .place-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .place-nav { display: flex; align-items: center; gap: 2px; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
@@ -1276,6 +1292,11 @@ body.asking .busy { visibility: hidden; }
 .pv-nav .icon { width: 24px; height: 24px; }
 
 /* ---------- Responsive ---------- */
+/* Where the buttons' words don't fit, as in longer languages, they go as they do on narrower
+   screens: first those of all but Save, then more (main.js). */
+.topbar.tight .topbar-actions .btn:not(.primary) .label { display: none; }
+.topbar.tight .topbar-actions .btn:not(.primary) { padding: 0 9px; }
+.topbar.tighter .brand span, .topbar.tighter #btn-blank, .topbar.tighter #btn-help, .topbar.tighter .divider, .topbar.tighter .btn.primary .label { display: none; }
 @media (max-width: 1180px) {
   .topbar-actions .btn:not(.primary) .label { display: none; }
   .topbar-actions .btn:not(.primary) { padding: 0 9px; }
@@ -1300,6 +1321,8 @@ body.asking .busy { visibility: hidden; }
   .workspace { padding: 16px; }
 }
 @media (max-width: 640px) {
+  .wm-body { grid-template-columns: minmax(0, 1fr); }
+  .wm-stage { height: 200px; }
   .tool-size { order: 1; flex-basis: 100%; }
   .tool-size input { flex: 1; }
   .tool-choices button:has(span) { padding: 0 8px; }

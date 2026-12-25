@@ -324,7 +324,9 @@ function corner(item) {
 function hit(e) {
   const { at } = place(e);
   const margin = 3 / pixelsPerPoint();
+  // A watermark is all over the page, and is changed by adding it again.
   return items().findLast((item) => {
+    if (item.kind === 'watermark') return false;
     const [left, top, w, h] = shownBox(item);
     return at[0] >= left - margin && at[0] <= left + w + margin && at[1] >= top - margin && at[1] <= top + h + margin;
   }) ?? null;
