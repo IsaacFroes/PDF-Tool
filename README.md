@@ -12,6 +12,7 @@ Free and open source. No account. Your files are never uploaded.</p>
 ## What it does
 
 - **Combine** PDFs, photos and Word documents into one PDF, with the pages in any order.
+- **Straighten a photo of a document** taken with your phone, and make it look like a scan.
 - **Rotate, delete and duplicate** pages, or add blank ones. Everything can be undone.
 - **Split** a PDF into several, or save only the pages you pick.
 - **Fill in forms**, which stay editable in the PDF you save.
@@ -206,6 +207,21 @@ A watermark makes a copy harder to use for anything else, but it isn't a lock: s
 editing PDFs can take it off. To change it, click **Watermark** again; **Remove watermark**
 takes it off.
 
+### Turn a phone photo of a document into a clean page
+
+![PDF Tool's Straighten and clean up dialog: a photo of an invoice taken at an angle on a table, its corners marked, and beside it the same invoice straight, in black and white like a scan](docs/images/photo.png)
+
+1. Add the photo, then right-click its page and choose **Straighten and clean up…** (or click
+   the button with four corners at the top of the large preview).
+2. PDF Tool finds the page's corners itself. If it misses, drag them onto the page's corners;
+   a close-up shows exactly where each one is.
+3. Choose the look: **Colour**, **Grey**, or **Black and white, like a scan**, which also
+   makes the PDF much smaller. To have the page an exact shape, choose it under **Page shape**.
+4. Click **Apply**.
+
+Your photo doesn't change: open the dialog again to change what you chose, or click **Back to
+the photo as it was**. HEIC photos from iPhones work too.
+
 ### Split a PDF, or save some of its pages
 
 Click **Split** and choose how: every few pages, ranges such as `1-3, 4, 5-`, or before
@@ -233,6 +249,7 @@ those on the EU Trusted List.
 | **Insert files at a spot** | Drop files between two pages, or right-click a page and choose **Insert files before/after**. |
 | **Rotate** | Hover a page and use its rotate buttons, press R / Shift+R, or use the toolbar. |
 | **Images as pages** | Add JPG, PNG, WEBP, GIF, BMP or HEIC files (the photos of iPhones and many other phones); each becomes a page. Choose page size, orientation and margin under **Image pages** in the sidebar (applies to new images, or to selected image pages with **Apply to selected images**). Phone photos are turned the right way up. |
+| **Straighten and clean up a photo** | Right-click an image page and choose **Straighten and clean up…**, or click the four-corners button in its large preview. Drag the corners onto the page's (they start where PDF Tool finds it; **Find the page** looks again and **Whole photo** takes all of it); the arrow keys move the one selected, 10 times as far with Shift. The page is straightened out of the photo the shape it really is, or A4, US Letter or an ID card's. **Grey** evens out shadows and uneven light; **Black and white, like a scan** makes each pixel black or white, and goes into the PDF at 1 bit a pixel, a fraction of the size. The photo itself is kept, so this can be changed, undone, or taken back with **Back to the photo as it was**. If you straighten a page again after erasing or writing on it, what you erased and wrote is taken off (you're asked first), as it would no longer be in the right place; its watermark stays. |
 | **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. On Windows, if Microsoft Word or LibreOffice happens to be installed, it has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |

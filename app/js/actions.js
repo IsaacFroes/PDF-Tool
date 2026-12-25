@@ -3,7 +3,8 @@
 import { state, commit, setSelection, makeBlankPage, makeImagePage, copyPage } from './store.js';
 import { movedMarks } from './erase.js';
 import { movedItems } from './added.js';
-import { PAGE_SIZES, visualSize } from './geometry.js';
+import { pictureSize } from './pictures.js';
+import { PAGE_SIZES, imageLayout, visualSize } from './geometry.js';
 import { clamp, normAngle } from './util.js';
 
 const targetSet = (ids) => (ids ? new Set(ids) : state.selection);
@@ -55,6 +56,23 @@ export function setWatermark(ids, watermark) {
     if (watermark) items.push({ kind: 'watermark', ...watermark, turn: p.rotation });
     const { added, ...rest } = p;
     return items.length ? { ...rest, added: items } : rest;
+  }));
+}
+
+/**
+ * Straighten and clean up an image page's photo (see pictures.js), or put it back as it
+ * was: null. clear: what was erased and written on it goes, as it no longer fits the
+ * picture; its watermark stays.
+ */
+export function setPhoto(id, photo, { clear = false } = {}) {
+  commit(state.pages.map((p) => {
+    if (p.id !== id) return p;
+    const { photo: was, erased, added, ...rest } = p;
+    const next = photo ? { ...rest, photo } : rest;
+    const size = pictureSize(next);
+    const { pw, ph } = imageLayout(size.width, size.height, p.layout);
+    const items = clear ? added?.filter((item) => item.kind === 'watermark') : added;
+    return { ...next, w: pw, h: ph, ...(erased && !clear ? { erased } : {}), ...(items?.length ? { added: items } : {}) };
   }));
 }
 
@@ -141,7 +159,7 @@ export function setImageLayout(layout, ids) {
   const out = state.pages.map((p) => {
     if (!target.has(p.id) || p.type !== 'image') return p;
     changed++;
-    const source = state.sources.get(p.sourceId);
+    const source = { id: p.sourceId, ...pictureSize(p) };
     const { w, h } = makeImagePage(source, layout);
     return {
       ...p, layout, w, h,

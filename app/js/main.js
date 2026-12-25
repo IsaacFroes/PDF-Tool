@@ -7,6 +7,7 @@ import { loadFiles } from './sources.js';
 import { toast, withBusy, showMenu, confirmDialog, promptDialog } from './ui.js';
 import { openSaveDialog, openSplitDialog, openImagesDialog, openPreview, openHelp, extractSelected } from './dialogs.js';
 import { openWatermarkDialog } from './watermark.js';
+import { openPhotoDialog } from './photo-dialog.js';
 import { DEFAULT_IMAGE_LAYOUT } from './geometry.js';
 import { openSignatures } from './signatures.js';
 import './guard.js';
@@ -398,6 +399,7 @@ function openContextMenu(x, y, id) {
     { label: previewLabel(state.pages[i]), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
     { label: t('Write on the page…'), icon: 'pen', action: () => openPreview(id, { write: true }) },
     ...(state.pages[i].type === 'blank' ? [] : [{ label: t('Erase part of the page…'), icon: 'eraser', action: () => openPreview(id, { erase: true }) }]),
+    ...(state.pages[i].type === 'image' ? [{ label: t('Straighten and clean up…'), icon: 'scan', action: () => openPhotoDialog(id) }] : []),
     { label: t('Watermark…'), icon: 'droplet', action: openWatermarkDialog },
     '-',
     { label: t('Rotate right'), icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },

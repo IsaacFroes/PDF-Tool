@@ -8,6 +8,7 @@ import { PDFName, PDFRawStream, PDFString } from '../vendor/pdf-lib.esm.min.js';
 import { paintMarks, touches } from './erase.js';
 import { imageLayout } from './geometry.js';
 import { renderPage } from './render.js';
+import { bilevelImageStream } from './photo.js';
 import { canvasToBlob } from './util.js';
 
 const DPI = 300;
@@ -30,9 +31,9 @@ export async function flattenPage(doc, copy, page, source) {
   copy.node.set(PDFName.of('Contents'), context.obj([context.register(context.flateStream(content))]));
 }
 
-/** The image of an image page without what was erased on it, for its PDF. */
-export async function erasedImage(doc, page, source) {
-  const { bytes, format } = source.embed;
+/** The picture of an image page (see pictures.js) without what was erased on it, for its PDF. */
+export async function erasedImage(doc, page, picture) {
+  const { bytes, format } = picture.embed;
   const type = format === 'jpg' ? 'image/jpeg' : 'image/png';
   // Its colours as they are in the file, which is how a PDF shows them.
   const image = await createImageBitmap(new Blob([bytes], { type }), { colorSpaceConversion: 'none' });
@@ -44,9 +45,15 @@ export async function erasedImage(doc, page, source) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0);
   image.close();
-  const box = imageLayout(source.width, source.height, page.layout);
+  const box = imageLayout(picture.width, picture.height, page.layout);
   ctx.setTransform(canvas.width / box.w, 0, 0, canvas.height / box.h, (-box.x * canvas.width) / box.w, (-box.y * canvas.height) / box.h);
   paintMarks(ctx, page.erased);
+  // Black and white stays so: what's erased is white.
+  if (format === 'bilevel') {
+    const stream = await bilevelImageStream(doc, canvas);
+    canvas.width = canvas.height = 0;
+    return stream;
+  }
   const out = new Uint8Array(await (await canvasToBlob(canvas, type, 0.95)).arrayBuffer());
   canvas.width = canvas.height = 0;
   return format === 'jpg' ? doc.embedJpg(out) : doc.embedPng(out);

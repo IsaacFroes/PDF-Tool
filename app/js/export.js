@@ -5,6 +5,8 @@ import { state } from './store.js';
 import { imageLayout } from './geometry.js';
 import { erasedImage, flattenPage } from './flatten.js';
 import { drawAddedPdf, flipped, inverse } from './added.js';
+import { bilevelImageStream } from './photo.js';
+import { photoKey, pictureOf } from './pictures.js';
 import { copyPdfPages, finishForm } from './forms.js';
 import { renderPage } from './render.js';
 import { t } from './i18n.js';
@@ -54,12 +56,16 @@ export async function assemblePdf(pages, { pageNumbers, title, author, stamps, o
       if (p.added) await drawAddedPdf(out, page, p.added, flipped(p.h), [p.w, p.h]);
       page.setRotation(degrees(p.rotation));
     } else if (p.type === 'image') {
-      let image = p.erased ? await erasedImage(out, p, source) : embeddedImages.get(source.id);
+      // The image's own picture, or what's made of the photo (see pictures.js), once for all its pages.
+      const picture = await pictureOf(p);
+      const key = photoKey(p) ?? source.id;
+      let image = p.erased ? await erasedImage(out, p, picture) : embeddedImages.get(key);
       if (!image) {
-        image = source.embed.format === 'jpg' ? await out.embedJpg(source.embed.bytes) : await out.embedPng(source.embed.bytes);
-        embeddedImages.set(source.id, image);
+        const { bytes, format } = picture.embed;
+        image = format === 'jpg' ? await out.embedJpg(bytes) : format === 'bilevel' ? await bilevelImageStream(out, picture.img) : await out.embedPng(bytes);
+        embeddedImages.set(key, image);
       }
-      const box = imageLayout(source.width, source.height, p.layout);
+      const box = imageLayout(picture.width, picture.height, p.layout);
       const page = out.addPage([box.pw, box.ph]);
       page.drawImage(image, { x: box.x, y: box.y, width: box.w, height: box.h });
       if (p.added) await drawAddedPdf(out, page, p.added, flipped(box.ph), [p.w, p.h]);

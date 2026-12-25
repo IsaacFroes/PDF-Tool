@@ -22,6 +22,7 @@ import { visualSize } from './geometry.js';
 import { decryptPdf, protectPdf } from './crypt.js';
 import { Shrinker, SizeError } from './compress.js';
 import { confirmDialog, toast, withBusy } from './ui.js';
+import { openPhotoDialog } from './photo-dialog.js';
 import {
   $, clamp, normAngle, prefs, escapeHtml, stripExt, sanitizeFileName, withExt, describePages, downloadBlob,
   pickSaveLocation, pickFolder, writeFilesToFolder, zipFiles, uniqueNames, supportsFolderPicker,
@@ -1817,6 +1818,7 @@ async function renderPreview() {
   pv.sub.textContent = describePage(page);
   pv.prev.disabled = i === 0;
   pv.next.disabled = i === state.pages.length - 1;
+  $('#pv-photo').hidden = page.type !== 'image';
 
   const token = ++previewToken;
   eraserPage(null);
@@ -1983,6 +1985,10 @@ $('#pv-rotl').addEventListener('click', () => previewRotate(-90));
 $('#pv-rotr').addEventListener('click', () => previewRotate(90));
 pv.zoom.addEventListener('click', previewZoom);
 $('#pv-erase').addEventListener('click', () => toggleErasing());
+$('#pv-photo').addEventListener('click', () => {
+  finishText();
+  openPhotoDialog(previewId);
+});
 $('#eraser-done').addEventListener('click', () => setErasing(false));
 $('#pv-write').addEventListener('click', () => toggleWriting());
 $('#writer-done').addEventListener('click', () => setWriting(false));

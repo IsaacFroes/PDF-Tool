@@ -49,6 +49,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z"/></symbol>
     <symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
     <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></symbol>
     <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></symbol>
@@ -556,6 +557,54 @@
     </form>
   </dialog>
 
+  <!-- A photo of a document, straightened and cleaned up -->
+  <dialog class="dialog photo" id="dlg-photo" aria-labelledby="ph-title">
+    <form method="dialog">
+      <header><h2 id="ph-title">Straighten and clean up</h2><button class="icon-btn" type="button" data-close aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button></header>
+      <div class="dialog-body ph-body">
+        <div class="ph-photo">
+          <div class="ph-stage" id="ph-stage">
+            <canvas id="ph-canvas" aria-hidden="true"></canvas>
+            <svg class="ph-frame" aria-hidden="true"><path id="ph-shade" class="ph-shade" fill-rule="evenodd"/><path id="ph-outline" class="ph-outline"/></svg>
+            <button class="ph-corner" type="button" aria-describedby="ph-how"></button>
+            <button class="ph-corner" type="button" aria-describedby="ph-how"></button>
+            <button class="ph-corner" type="button" aria-describedby="ph-how"></button>
+            <button class="ph-corner" type="button" aria-describedby="ph-how"></button>
+            <canvas class="ph-loupe" id="ph-loupe" aria-hidden="true" hidden></canvas>
+          </div>
+          <div class="ph-tools">
+            <p class="hint" id="ph-how">Drag the corners onto the page’s corners, or move the one selected with the arrow keys.</p>
+            <p class="hint ph-found" id="ph-found" role="status"></p>
+            <button class="btn sm" type="button" id="ph-find">Find the page</button>
+            <button class="btn sm" type="button" id="ph-whole">Whole photo</button>
+          </div>
+        </div>
+        <div class="ph-fields">
+          <figure class="ph-look">
+            <div class="ph-result" id="ph-result-stage"><canvas id="ph-result" role="img" aria-label="The page as it will be"></canvas></div>
+            <figcaption class="hint">The page as it will be</figcaption>
+          </figure>
+          <fieldset class="field">
+            <legend>Look</legend>
+            <label class="radio"><input type="radio" name="ph-look" value="color" checked> Colour</label>
+            <label class="radio"><input type="radio" name="ph-look" value="gray"> Grey</label>
+            <label class="radio"><input type="radio" name="ph-look" value="bw"> Black and white, like a scan</label>
+          </fieldset>
+          <label class="field"><span>Page shape</span>
+            <select id="ph-shape">
+              <option value="auto">As photographed</option>
+              <option value="a4">A4</option>
+              <option value="letter">US Letter</option>
+              <option value="card">ID card</option>
+            </select>
+          </label>
+          <p class="hint">Black and white also makes the PDF much smaller. The photo itself isn’t changed.</p>
+        </div>
+      </div>
+      <footer><button class="btn ghost" type="button" id="ph-reset" hidden>Back to the photo as it was</button><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" value="ok" id="ph-ok"><svg class="icon"><use href="#i-scan"/></svg><span id="ph-ok-label">Apply</span></button></footer>
+    </form>
+  </dialog>
+
   <!-- Signatures in a PDF -->
   <dialog class="dialog sigs" id="dlg-signatures">
     <form method="dialog">
@@ -616,6 +665,7 @@
       <div class="preview-tools">
         <button class="icon-btn" id="pv-write" title="Write on the page (W)" aria-label="Write on the page" aria-pressed="false"><svg class="icon"><use href="#i-pen"/></svg></button>
         <button class="icon-btn" id="pv-erase" title="Erase part of the page (E)" aria-label="Erase part of the page" aria-pressed="false"><svg class="icon"><use href="#i-eraser"/></svg></button>
+        <button class="icon-btn" id="pv-photo" title="Straighten and clean up the photo" aria-label="Straighten and clean up the photo" hidden><svg class="icon"><use href="#i-scan"/></svg></button>
         <button class="icon-btn" id="pv-zoom" title="Larger or whole page (Z)" aria-label="Larger page" aria-pressed="false"><svg class="icon"><use href="#i-zoom-in"/></svg></button>
         <button class="icon-btn" id="pv-rotl" title="Rotate left (Shift+R)" aria-label="Rotate left"><svg class="icon"><use href="#i-rotate-ccw"/></svg></button>
         <button class="icon-btn" id="pv-rotr" title="Rotate right (R)" aria-label="Rotate right"><svg class="icon"><use href="#i-rotate-cw"/></svg></button>

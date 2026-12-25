@@ -86,6 +86,11 @@ app/                   the web app itself
   js/sources.js        opening PDFs, images and Word documents (asks for passwords)
   js/heic.js           HEIC and HEIF photos: told by their bytes, decoded by libheif in
                        a worker (js/heic-worker.js)
+  js/photo.js          photos of documents: finding the page's corners, straightening
+                       it out of the photo, the scan look, and 1-bit images in a PDF
+  js/pictures.js       an image page's picture: its image's, or what's made of it once
+                       straightened (page.photo), made again when needed and kept a while
+  js/photo-dialog.js   the Straighten and clean up dialog: the corners, the look, the shape
   js/documents.js      Word documents to PDF: through Word or LibreOffice when the
                        helper has them, else docx-pdf.js
   js/docx-pdf.js       PDF Tool's own .docx converter: docx-preview lays the document

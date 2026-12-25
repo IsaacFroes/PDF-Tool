@@ -7,6 +7,7 @@ import { addedKey, paintAdded } from './added.js';
 import { annotsLeft, drawFields, withValues } from './forms.js';
 import { WITH_VALUES, drawAnnotations } from './pdfjs.js';
 import { imageLayout, layoutKey } from './geometry.js';
+import { photoKey, pictureOf } from './pictures.js';
 import { canvasToBlob, normAngle } from './util.js';
 
 const MAX_PIXELS = 36e6;
@@ -77,14 +78,15 @@ export async function renderPage(page, { scale, rotation = 0, bare = false, adde
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (page.type === 'image') {
-    const box = imageLayout(source.width, source.height, page.layout);
+    const picture = await pictureOf(page);
+    const box = imageLayout(picture.width, picture.height, page.layout);
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate((rot * Math.PI) / 180);
     ctx.scale(scale, scale);
     ctx.translate(-page.w / 2, -page.h / 2);
     ctx.imageSmoothingQuality = 'high';
     // PDF boxes are measured from the bottom; canvas y runs downward.
-    ctx.drawImage(source.img, box.x, page.h - box.y - box.h, box.w, box.h);
+    ctx.drawImage(picture.img, box.x, page.h - box.y - box.h, box.w, box.h);
     if (page.erased) paintErased(canvas, page, page.erased, scale, rot);
   }
   if (items) {
@@ -106,7 +108,7 @@ export function thumbKey(page) {
   const erased = page.erased ? `:erased ${erasedKey(page.erased)}` : '';
   const added = page.added ? `:added ${addedKey(page.added)}` : '';
   if (page.type === 'pdf') return `pdf:${page.sourceId}:${page.index}${page.values ? `:${JSON.stringify(page.values)}` : ''}${erased}${added}`;
-  if (page.type === 'image') return `img:${page.sourceId}:${layoutKey(page.layout)}${erased}${added}`;
+  if (page.type === 'image') return `img:${photoKey(page) ?? page.sourceId}:${layoutKey(page.layout)}${erased}${added}`;
   return added ? `blank:${page.w}x${page.h}${added}` : null;
 }
 

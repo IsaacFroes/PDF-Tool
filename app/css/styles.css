@@ -1071,6 +1071,68 @@ select:disabled { opacity: 0.5; }
 .wm-dot.grey { background: #808080; }
 .wm-dot.red { background: #c62828; }
 .wm-dot.blue { background: #1f4e9c; }
+
+.dialog.photo { width: min(940px, calc(100vw - 32px)); }
+.ph-body { grid-template-columns: minmax(0, 1fr) 240px; gap: 22px; }
+.ph-photo { display: grid; gap: 10px; min-width: 0; }
+.ph-stage {
+  position: relative;
+  height: clamp(240px, calc(100vh - 250px), 480px);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+#ph-canvas { position: absolute; display: block; outline: 1px solid var(--border); }
+.ph-frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ph-shade { fill: rgba(21, 23, 27, 0.5); }
+.ph-outline { fill: none; stroke: #1f4e9c; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 0 1px #fff); }
+.ph-corner {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 3px;
+  background: #1f4e9c;
+  box-shadow: var(--shadow-sm), 0 0 0 1px rgba(21, 23, 27, 0.3);
+  cursor: grab;
+  touch-action: none;
+}
+/* Easier to take hold of than it looks. */
+.ph-corner::before { content: ""; position: absolute; inset: -11px; }
+.ph-corner.dragging { cursor: grabbing; }
+.ph-corner:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.ph-loupe {
+  position: absolute;
+  top: 8px;
+  width: 132px;
+  height: 132px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+.ph-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ph-tools .hint { flex: 1 1 260px; }
+/* When it can't find the page, that takes the place of how to do it. */
+.ph-found { color: var(--text); }
+.ph-found:empty, .ph-tools:has(.ph-found:not(:empty)) #ph-how { display: none; }
+/* The page as it will be takes the height the photo leaves. */
+.ph-fields { display: grid; grid-template-rows: minmax(0, 1fr); grid-auto-rows: auto; gap: 16px; min-width: 0; }
+.ph-look { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; margin: 0; min-height: 150px; }
+.ph-result { position: relative; border-radius: var(--radius); background: var(--bg); }
+.ph-result canvas { position: absolute; inset: 0; margin: auto; display: block; background: #fff; box-shadow: var(--sheet-shadow); }
+.ph-look figcaption { text-align: center; }
+#ph-reset { margin-right: auto; }
+.dialog.photo.working .ph-stage { cursor: progress; }
+/* Busy, not unavailable. */
+#ph-ok[aria-busy="true"] { opacity: 1; cursor: progress; }
+#ph-ok[aria-busy="true"] .icon { display: none; }
+#ph-ok[aria-busy="true"]::before { content: ""; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
 .dialog footer #wm-remove { margin-right: auto; }
 .dialog.place { width: min(780px, calc(100vw - 32px)); }
 .place-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -1319,6 +1381,17 @@ body.asking .busy { visibility: hidden; }
   body.sidebar-open .scrim { display: block; position: absolute; inset: 0; z-index: 25; background: var(--scrim); }
   .zoom { display: none; }
   .workspace { padding: 16px; }
+}
+@media (max-width: 760px) {
+  .ph-body { grid-template-columns: minmax(0, 1fr); }
+  .ph-stage { height: clamp(200px, calc(100vh - 500px), 360px); }
+  /* The page as it will be beside its settings. */
+  .ph-fields { grid-template-columns: minmax(130px, 200px) minmax(0, 1fr); grid-template-rows: none; column-gap: 20px; }
+  .ph-look { grid-row: span 3; min-height: 210px; }
+}
+@media (max-width: 560px) {
+  .ph-fields { grid-template-columns: minmax(0, 1fr); }
+  .ph-look { grid-row: auto; min-height: 180px; }
 }
 @media (max-width: 640px) {
   .wm-body { grid-template-columns: minmax(0, 1fr); }
