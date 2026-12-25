@@ -16,6 +16,7 @@ import {
   setCharacterSpacing, setCharacterSqueeze,
 } from '../vendor/pdf-lib.esm.min.js';
 import { t } from './i18n.js';
+import { loadScript as loadAppScript } from './util.js';
 
 const CLASS = 'pdftool-docx';
 const PX = 0.75; // points in a CSS pixel
@@ -811,21 +812,4 @@ async function embedSvg(pdf, svg, r) {
 
 // ---- Scripts loaded when needed ----
 
-const scripts = new Map();
-
-function loadScript(file, global) {
-  if (window[global]) return Promise.resolve();
-  if (!scripts.has(file)) {
-    scripts.set(file, new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = new URL(`../vendor/${file}`, import.meta.url).href;
-      script.onload = resolve;
-      script.onerror = () => {
-        scripts.delete(file);
-        reject(new Error(t('PDF Tool’s document converter couldn’t be loaded.')));
-      };
-      document.head.append(script);
-    }));
-  }
-  return scripts.get(file);
-}
+const loadScript = (file, global) => loadAppScript(file, global, t('PDF Tool’s document converter couldn’t be loaded.'));

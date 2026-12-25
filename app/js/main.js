@@ -381,6 +381,7 @@ function openContextMenu(x, y, id) {
   showMenu(x, y, [
     { heading: many ? t('{n} pages selected', { n: count }) : t('Page {n}', { n: i + 1 }) },
     { label: previewLabel(state.pages[i]), icon: 'expand', shortcut: keys('Enter'), action: () => openPreview(id) },
+    { label: t('Write on the page…'), icon: 'pen', action: () => openPreview(id, { write: true }) },
     ...(state.pages[i].type === 'blank' ? [] : [{ label: t('Erase part of the page…'), icon: 'eraser', action: () => openPreview(id, { erase: true }) }]),
     '-',
     { label: t('Rotate right'), icon: 'rotate-cw', shortcut: 'R', action: () => actions.rotate(90) },

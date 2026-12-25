@@ -2,6 +2,7 @@
 
 import { state, commit, setSelection, makeBlankPage, makeImagePage, copyPage } from './store.js';
 import { movedMarks } from './erase.js';
+import { movedItems } from './added.js';
 import { PAGE_SIZES, visualSize } from './geometry.js';
 import { clamp, normAngle } from './util.js';
 
@@ -30,6 +31,15 @@ export function rotate(delta, ids) {
 /** Erase part of a page. mark: see erase.js. */
 export function erase(id, mark) {
   commit(state.pages.map((p) => (p.id === id ? { ...p, erased: [...(p.erased ?? []), mark] } : p)));
+}
+
+/** Change what's written on a page (see added.js): items, or none. */
+export function setAdded(id, items) {
+  commit(state.pages.map((p) => {
+    if (p.id !== id) return p;
+    const { added, ...rest } = p;
+    return items.length ? { ...rest, added: items } : rest;
+  }));
 }
 
 export function remove(ids) {
@@ -117,7 +127,11 @@ export function setImageLayout(layout, ids) {
     changed++;
     const source = state.sources.get(p.sourceId);
     const { w, h } = makeImagePage(source, layout);
-    return { ...p, layout, w, h, ...(p.erased ? { erased: movedMarks(p.erased, source, p.layout, layout) } : {}) };
+    return {
+      ...p, layout, w, h,
+      ...(p.erased ? { erased: movedMarks(p.erased, source, p.layout, layout) } : {}),
+      ...(p.added ? { added: movedItems(p.added, source, p.layout, layout) } : {}),
+    };
   });
   if (changed) commit(out);
   return changed;

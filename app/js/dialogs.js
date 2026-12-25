@@ -13,6 +13,8 @@ import {
 import { allValues, annotsLeft, copiedField, fieldBoxes, fillPdf, pageFields, placeBox, signaturePlaces, withFieldValue } from './forms.js';
 import { formLayer, isTyping, updateLayer } from './form-layer.js';
 import { eraserCanvas, eraserHint, eraserKey, eraserPage, erasing, setErasing } from './eraser.js';
+import { finishText, onWritingToggled, setWriting, writerHint, writerKey, writerPage, writing } from './writer.js';
+import { itemBox, prepareItems } from './added.js';
 import { t, tn, formatBytes, formatDay, formatNumber } from './i18n.js';
 import { renderPage } from './render.js';
 import { stampImage, stampImageForSigning, useImageFile, drawStampImage, clearStampImage } from './stamp-image.js';
@@ -262,7 +264,7 @@ function unchangedSource(pages, { pageNumbers, title, author } = {}) {
   if (!pages.length || pageNumbers || title || author) return null;
   const source = state.sources.get(pages[0].sourceId);
   if (source?.kind !== 'pdf' || source.raster || !source.file || pages.length !== source.pageCount) return null;
-  const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0 && !p.erased);
+  const same = pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0 && !p.erased && !p.added);
   // A form with fields missing from its list is put right in a new PDF, as programs
   // that repair it when opening it would break a certification made on top.
   if (source.form?.loose && !source.signatures.count) return null;
@@ -1720,8 +1722,9 @@ let previewRoom = ''; // the size of the room it was last drawn to fit in
 let previewPages = null; // the page list it was last drawn from
 let previewDeleted = null; // { id, pages: the page list since }: the page just deleted from it
 
-/** erase: start with the eraser. */
-export function openPreview(id, { erase = false } = {}) {
+/** erase: start with the eraser; write: start writing on the page. */
+export function openPreview(id, { erase = false, write = false } = {}) {
+  finishText();
   previewId = id;
   previewDeleted = null;
   if (!pv.dlg.open) {
@@ -1729,9 +1732,26 @@ export function openPreview(id, { erase = false } = {}) {
     pv.wrap.replaceChildren();
     pv.dlg.showModal();
   }
-  if (erase) setErasing(true);
+  if (erase) toggleErasing(true);
+  if (write) toggleWriting(true);
   renderPreview();
 }
+
+// Writing and the eraser, one at a time. The page is drawn without what's written while
+// writing, which shows it over the page to move or change it.
+function toggleWriting(on = !writing()) {
+  if (on) setErasing(false);
+  setWriting(on);
+}
+
+function toggleErasing(on = !erasing()) {
+  if (on) setWriting(false);
+  setErasing(on);
+}
+
+onWritingToggled(() => {
+  if (pv.dlg.open) renderPreview();
+});
 
 /** Change the pages without having the preview drawn again for it. */
 function quietly(change) {
@@ -1755,8 +1775,10 @@ subscribe(() => {
 const justDeleted = () => previewDeleted?.pages === state.pages;
 
 function showPreviewHistory() {
-  $('#eraser-undo').disabled = !justDeleted() && !canUndoPage(previewId);
-  $('#eraser-redo').disabled = !canRedoPage(previewId);
+  for (const which of ['eraser', 'writer']) {
+    $(`#${which}-undo`).disabled = !justDeleted() && !canUndoPage(previewId);
+    $(`#${which}-redo`).disabled = !canRedoPage(previewId);
+  }
 }
 
 function previewUndo() {
@@ -1781,6 +1803,8 @@ function describePage(page) {
 const roomOf = ({ width, height }) => `${width} × ${height}`;
 
 async function renderPreview() {
+  // What's being typed goes in first: the page is drawn anew.
+  finishText();
   const i = indexOfPage(previewId);
   if (i < 0) {
     pv.dlg.close();
@@ -1796,7 +1820,9 @@ async function renderPreview() {
 
   const token = ++previewToken;
   eraserPage(null);
+  writerPage(null);
   eraserHint(page);
+  writerHint();
   const box = pv.wrap.getBoundingClientRect();
   previewRoom = roomOf(box);
   const [vw, vh] = visualSize(page);
@@ -1804,14 +1830,17 @@ async function renderPreview() {
   const fit = Math.max(0.05, previewZoomed ? Math.max(whole, Math.min(PREVIEW_ZOOM, (box.width - 24) / vw)) : whole);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const draw = async () => {
-    const canvas = await renderPage(state.pages[indexOfPage(previewId)], { scale: fit * dpr, rotation: page.rotation });
+    const canvas = await renderPage(state.pages[indexOfPage(previewId)], { scale: fit * dpr, rotation: page.rotation, added: !writing() });
     canvas.style.width = `${canvas.width / dpr}px`;
     canvas.style.height = `${canvas.height / dpr}px`;
     return canvas;
   };
   try {
     const source = state.sources.get(page.sourceId);
-    const [canvas, fields, boxes] = await Promise.all([draw(), fieldsToFill(page), page.type === 'pdf' ? fieldBoxes(source, page.index) : []]);
+    const written = async () => (page.added ? (await prepareItems(page.added), page.added.map(itemBox)) : []);
+    const [canvas, fields, boxes, writtenBoxes] = await Promise.all([
+      draw(), fieldsToFill(page), page.type === 'pdf' ? fieldBoxes(source, page.index) : [], written(),
+    ]);
     if (token !== previewToken) return;
     const sheet = document.createElement('div');
     sheet.className = 'pv-sheet';
@@ -1836,25 +1865,30 @@ async function renderPreview() {
     if (document.activeElement === document.body) pv.stage.focus({ preventScroll: true });
     eraserPage(page, sheet, {
       fields: boxes,
+      written: writtenBoxes,
       redraw: renderPreview,
-      onErased: (change) => {
+      onErased: (change, { overWritten }) => {
         quietly(change);
-        if (page.type === 'pdf') showUnderFields(page.id, sheet, draw, () => token === previewToken);
+        if (page.type === 'pdf' || overWritten) showUnderFields(page.id, sheet, draw, () => token === previewToken, overWritten);
       },
     });
+    writerPage(page, sheet, { onChange: quietly });
   } catch (err) {
     if (token === previewToken) reportError(t('Couldn’t show this page'), err);
   }
 }
 
-/** Draw the page again if something was just erased under its form fields: the eraser leaves them out of what it paints. */
-async function showUnderFields(id, sheet, draw, current) {
+/**
+ * Draw the page again if something was just erased under its form fields, or under
+ * what's written on it (overWritten): the eraser leaves them out of what it paints.
+ */
+async function showUnderFields(id, sheet, draw, current, overWritten = false) {
   try {
     const page = pageById(id);
-    if (!(await annotsLeft(state.sources.get(page.sourceId), page)).fields) return;
+    if (!overWritten && !(await annotsLeft(state.sources.get(page.sourceId), page)).fields) return;
     const canvas = await draw();
     // More may have been erased meanwhile, which draws it again.
-    if (!current() || pageById(id)?.erased !== page.erased) return;
+    if (!current() || pageById(id)?.erased !== page.erased || pageById(id)?.added !== page.added) return;
     sheet.querySelector('canvas').replaceWith(canvas);
     eraserCanvas();
   } catch (err) {
@@ -1912,6 +1946,7 @@ function previewZoom() {
 }
 
 function previewStep(delta) {
+  finishText();
   const i = indexOfPage(previewId) + delta;
   if (i < 0 || i >= state.pages.length) return;
   previewId = state.pages[i].id;
@@ -1920,11 +1955,13 @@ function previewStep(delta) {
 }
 
 function previewRotate(delta) {
+  finishText();
   quietly(() => actions.rotate(delta, [previewId]));
   renderPreview();
 }
 
 function previewDelete() {
+  finishText();
   const i = indexOfPage(previewId);
   const neighbour = state.pages[i + 1] ?? state.pages[i - 1];
   quietly(() => actions.remove([previewId]));
@@ -1942,14 +1979,18 @@ pv.next.addEventListener('click', () => previewStep(1));
 $('#pv-rotl').addEventListener('click', () => previewRotate(-90));
 $('#pv-rotr').addEventListener('click', () => previewRotate(90));
 pv.zoom.addEventListener('click', previewZoom);
-$('#pv-erase').addEventListener('click', () => setErasing(!erasing()));
+$('#pv-erase').addEventListener('click', () => toggleErasing());
 $('#eraser-done').addEventListener('click', () => setErasing(false));
-$('#eraser-undo').addEventListener('click', previewUndo);
-$('#eraser-redo').addEventListener('click', previewRedo);
+$('#pv-write').addEventListener('click', () => toggleWriting());
+$('#writer-done').addEventListener('click', () => setWriting(false));
+for (const which of ['eraser', 'writer']) {
+  $(`#${which}-undo`).addEventListener('click', previewUndo);
+  $(`#${which}-redo`).addEventListener('click', previewRedo);
+}
 $('#pv-delete').addEventListener('click', previewDelete);
 $('#pv-close').addEventListener('click', () => pv.dlg.close());
 pv.dlg.addEventListener('click', (e) => {
-  if (erasing()) return; // a box can end outside the page
+  if (erasing() || writing()) return; // a box can end outside the page, and so can what's moved
   if (e.target === pv.dlg || e.target.id === 'pv-stage' || e.target === pv.wrap) pv.dlg.close();
 });
 pv.dlg.addEventListener('keydown', (e) => {
@@ -1964,9 +2005,12 @@ pv.dlg.addEventListener('keydown', (e) => {
     else if (key === 'y') previewRedo();
     else return;
   } else if (e.altKey) return;
-  else if (key === 'e') setErasing(!erasing());
+  else if (key === 'e') toggleErasing();
+  else if (key === 'w') toggleWriting();
   else if (erasing() && eraserKey(key)) {
     // It was one of the eraser's.
+  } else if (writing() && writerKey(key, e)) {
+    // It was one of writing's.
   } else if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') previewStep(-1);
   else if (key === 'ArrowRight' || key === 'ArrowDown' || key === 'PageDown') previewStep(1);
   else if (key === 'r') previewRotate(e.shiftKey ? -90 : 90);
@@ -1977,9 +2021,12 @@ pv.dlg.addEventListener('keydown', (e) => {
   e.preventDefault();
 });
 pv.dlg.addEventListener('close', () => {
+  finishText();
   previewToken++;
   setErasing(false);
+  setWriting(false);
   eraserPage(null);
+  writerPage(null);
   pv.wrap.replaceChildren();
 });
 let resizing = 0;

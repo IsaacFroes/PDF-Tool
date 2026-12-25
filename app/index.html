@@ -51,6 +51,9 @@
     <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></symbol>
     <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+    <symbol id="i-signature" viewBox="0 0 24 24"><path d="m21 17-2.16-1.87a.5.5 0 0 0-.84.37v.5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1c0-2.55-4-3.97-8.5-4a1 1 0 0 0 0 5c4.15 0 4.75-11.3 5.71-13.5a2.5 2.5 0 1 1 3.31 3.28"/><path d="M3 21h18"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
   </svg>
 
@@ -571,6 +574,7 @@
     <div class="preview-bar">
       <div class="preview-title"><strong id="pv-title"></strong><span id="pv-sub"></span></div>
       <div class="preview-tools">
+        <button class="icon-btn" id="pv-write" title="Write on the page (W)" aria-label="Write on the page" aria-pressed="false"><svg class="icon"><use href="#i-pen"/></svg></button>
         <button class="icon-btn" id="pv-erase" title="Erase part of the page (E)" aria-label="Erase part of the page" aria-pressed="false"><svg class="icon"><use href="#i-eraser"/></svg></button>
         <button class="icon-btn" id="pv-zoom" title="Larger or whole page (Z)" aria-label="Larger page" aria-pressed="false"><svg class="icon"><use href="#i-zoom-in"/></svg></button>
         <button class="icon-btn" id="pv-rotl" title="Rotate left (Shift+R)" aria-label="Rotate left"><svg class="icon"><use href="#i-rotate-ccw"/></svg></button>
@@ -579,14 +583,37 @@
         <button class="icon-btn" id="pv-close" title="Close (Esc)" aria-label="Close"><svg class="icon"><use href="#i-x"/></svg></button>
       </div>
     </div>
-    <div class="eraser-bar" id="eraser-bar" role="group" aria-label="Eraser" hidden>
-      <div class="eraser-shapes" role="group" aria-label="Erase with">
+    <div class="tool-bar writer-bar" id="writer-bar" role="group" aria-label="Write on the page" hidden>
+      <div class="tool-choices" role="group" aria-label="Write">
+        <button type="button" data-tool="text" title="Text (T)" aria-label="Text" aria-pressed="true"><svg class="icon"><use href="#i-type"/></svg><span>Text</span></button>
+        <button type="button" data-tool="date" title="Today’s date (D)" aria-label="Date" aria-pressed="false"><svg class="icon"><use href="#i-calendar"/></svg><span>Date</span></button>
+        <button type="button" data-tool="tick" title="Tick (V)" aria-label="Tick" aria-pressed="false"><svg class="icon"><use href="#i-check"/></svg></button>
+        <button type="button" data-tool="cross" title="Cross (X)" aria-label="Cross" aria-pressed="false"><svg class="icon"><use href="#i-x"/></svg></button>
+        <button type="button" data-tool="signature" title="Your signature, as a picture (S)" aria-label="Signature" aria-pressed="false"><svg class="icon"><use href="#i-signature"/></svg><span>Signature</span></button>
+      </div>
+      <label class="tool-size" id="writer-size-row" title="Size (+ and −)"><span>Size</span><input type="range" id="writer-size" min="6" max="48" step="1" value="12"></label>
+      <div class="writer-sign" id="writer-sign" hidden>
+        <span class="writer-sign-look" id="writer-sign-look"><img id="writer-sign-img" alt="Your signature"></span>
+        <button class="btn" type="button" id="writer-draw">Draw…</button>
+        <button class="btn" type="button" id="writer-choose">Picture…</button>
+        <button class="icon-btn" type="button" id="writer-forget" title="Forget this signature" aria-label="Forget this signature"><svg class="icon"><use href="#i-trash"/></svg></button>
+        <input type="file" id="writer-file" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+      <div class="tool-hint" role="status"><p id="writer-how"></p><p id="writer-note"></p></div>
+      <div class="tool-end">
+        <button class="icon-btn" type="button" id="writer-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
+        <button class="icon-btn" type="button" id="writer-redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg></button>
+        <button class="btn" type="button" id="writer-done">Done</button>
+      </div>
+    </div>
+    <div class="tool-bar eraser-bar" id="eraser-bar" role="group" aria-label="Eraser" hidden>
+      <div class="tool-choices eraser-shapes" role="group" aria-label="Erase with">
         <button type="button" data-shape="box" title="Drag a box over what you want to erase (B)" aria-pressed="true"><svg class="icon"><use href="#i-box"/></svg>Box</button>
         <button type="button" data-shape="circle" title="Erase what the circle passes over (C)" aria-pressed="false"><svg class="icon"><use href="#i-circle"/></svg>Circle</button>
       </div>
-      <label class="eraser-size" id="eraser-size-row" title="Size of the circle (+ and −)"><span>Size</span><input type="range" id="eraser-size" min="6" max="240" step="2" value="40"></label>
-      <div class="eraser-hint" id="eraser-hint" role="status"><p id="eraser-how"></p><p id="eraser-note"></p></div>
-      <div class="eraser-end">
+      <label class="tool-size eraser-size" id="eraser-size-row" title="Size of the circle (+ and −)"><span>Size</span><input type="range" id="eraser-size" min="6" max="240" step="2" value="40"></label>
+      <div class="tool-hint eraser-hint" id="eraser-hint" role="status"><p id="eraser-how"></p><p id="eraser-note"></p></div>
+      <div class="tool-end eraser-end">
         <button class="icon-btn" type="button" id="eraser-undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg class="icon"><use href="#i-undo"/></svg></button>
         <button class="icon-btn" type="button" id="eraser-redo" title="Redo (Ctrl+Y)" aria-label="Redo"><svg class="icon"><use href="#i-redo"/></svg></button>
         <button class="btn" type="button" id="eraser-done">Done</button>
@@ -629,6 +656,7 @@
           <tr><td><kbd>R</kbd> / <kbd>Shift</kbd> + <kbd>R</kbd></td><td>Rotate right / left</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>D</kbd></td><td>Duplicate selected pages</td></tr>
           <tr><td><kbd>E</kbd></td><td>Save selected pages as a new PDF; in the preview, erase part of the page</td></tr>
+          <tr><td><kbd>W</kbd></td><td>In the preview, write on the page: text, the date, a tick or cross, your signature</td></tr>
           <tr><td><kbd>Delete</kbd></td><td>Delete selected pages</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>A</kbd> / <kbd>Esc</kbd></td><td>Select all / clear selection</td></tr>
           <tr><td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Ctrl</kbd> + <kbd>Y</kbd></td><td>Undo / redo; in the preview, only on the page shown</td></tr>

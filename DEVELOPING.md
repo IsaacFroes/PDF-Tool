@@ -97,6 +97,10 @@ app/                   the web app itself
   js/forms.js          form fields: reading them, filling them in, and keeping them
                        working in the PDFs made from their pages
   js/form-layer.js     the boxes to fill in over a page in the preview
+  js/added.js          what's written on a page: its size and place, drawing it on a
+                       canvas, and in a PDF as text, lines and pictures
+  js/writer.js         writing in the preview: text, the date, a tick or a cross, and
+                       a signature; choosing, moving, resizing and changing it
   js/erase.js          the parts erased of a page: painting them, and what they touch
   js/eraser.js         the eraser in the preview: box, circle and its size
   js/flatten.js        an erased page in a saved PDF: a picture of what's left, with
@@ -107,7 +111,8 @@ app/                   the web app itself
   js/verify.js         checking signatures: hashes, signature maths, timestamps
   js/der.js            the ASN.1 reader verify.js uses
   js/signatures.js     the Signatures panel
-  js/stamp-image.js    the stamp's picture (an image file, or drawn)
+  js/stamp-image.js    the stamp's picture (an image file, or drawn), and the pad to
+                       draw a signature on
   js/guard.js          the warning before editing a signed PDF
   js/dialogs.js        Save / Split / Images / Preview dialogs
   js/desktop.js        the program around the page: files it was opened with, its look,

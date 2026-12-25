@@ -46,11 +46,17 @@ function keep(image) {
   }
 }
 
-/**
- * Use an image file (a scan or photo of a signature, or a logo): white paper
- * becomes transparent, so the page shows through, and the empty margins go.
- */
+/** Use an image file as the stamp's picture (see pictureFromFile). */
 export async function useImageFile(file) {
+  keep(await pictureFromFile(file));
+}
+
+/**
+ * The picture in an image file (a scan or photo of a signature, or a logo): white
+ * paper becomes transparent, so the page shows through, and the empty margins go.
+ * { url (a PNG data: URL), width, height }.
+ */
+export async function pictureFromFile(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -70,7 +76,7 @@ export async function useImageFile(file) {
       clearPaper(pixels.data);
       ctx.putImageData(pixels, 0, 0);
     }
-    keep(trimmed(canvas));
+    return trimmed(canvas);
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -126,8 +132,15 @@ const INK = '#1b2a5e';
 let strokes = 0;
 let last = null;
 
-/** Let the person draw their signature. Resolves true when they used it. */
-export function drawStampImage() {
+/** Let the person draw their signature for the stamp. Resolves true when they used it. */
+export async function drawStampImage() {
+  const image = await drawPicture();
+  if (image) keep(image);
+  return Boolean(image);
+}
+
+/** Let the person draw their signature. Resolves to its picture (see pictureFromFile), or null. */
+export function drawPicture() {
   const ctx = draw.pad.getContext('2d');
   ctx.clearRect(0, 0, draw.pad.width, draw.pad.height);
   strokes = 0;
@@ -137,12 +150,11 @@ export function drawStampImage() {
     draw.dlg.addEventListener(
       'close',
       () => {
-        if (draw.dlg.returnValue !== 'ok' || !strokes) return resolve(false);
+        if (draw.dlg.returnValue !== 'ok' || !strokes) return resolve(null);
         try {
-          keep(trimmed(draw.pad));
-          resolve(true);
+          resolve(trimmed(draw.pad));
         } catch {
-          resolve(false);
+          resolve(null);
         }
       },
       { once: true },

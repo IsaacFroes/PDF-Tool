@@ -15,6 +15,8 @@ Free and open source. No account. Your files are never uploaded.</p>
 - **Rotate, delete and duplicate** pages, or add blank ones. Everything can be undone.
 - **Split** a PDF into several, or save only the pages you pick.
 - **Fill in forms**, which stay editable in the PDF you save.
+- **Write on any page**, even a scan or a PDF without form fields: text, the date, a tick or
+  a cross, and a picture of your signature.
 - **Erase** part of a page, such as a name or an account number: it's left out of the PDF
   you save, not just covered.
 - **Sign** with your digital certificate or an ID card such as the Spanish DNIe, and
@@ -155,6 +157,24 @@ Both are in the **Save PDF** dialog:
 
 <br clear="right">
 
+### Write on a page
+
+![A printed hall booking form open in PDF Tool, with an address, dates, two ticks and a signature written on it, and the signature chosen](docs/images/write.png)
+
+For a form that has nothing to fill in, such as a scan or a printed PDF:
+
+1. Double-click the page, then click the pen at the top (or press **W**).
+2. Choose **Text** and click where it goes, then type. **Date** writes today's date, and the
+   tick and the cross go where you click.
+3. For your signature, choose **Signature**, then **Draw…** or **Picture…** (a photo or scan
+   of it), and click where it goes. PDF Tool keeps it on this computer for next time.
+4. Click what you wrote to move it, or drag its corner to make it larger. Double-click text to
+   change it, and press **Delete** to remove what's chosen.
+
+What you write becomes part of the page, and its text can be searched. A picture of your
+signature isn't a digital signature: it proves nothing about who signed. To sign digitally,
+use **Sign**.
+
 ### Erase part of a page
 
 ![An invoice open in PDF Tool with the eraser on, and a box being dragged over the customer's name and address](docs/images/eraser.png)
@@ -201,6 +221,7 @@ those on the EU Trusted List.
 | **Word documents** | Add `.docx` files like PDFs; their pages are added as PDF pages, with real (selectable) text. PDF Tool converts them itself, on any computer, without Word. On Windows, if Microsoft Word or LibreOffice happens to be installed, it has them do it instead, so the pages look exactly as in Word; they also convert `.doc`, `.odt` and `.rtf`. |
 | **Split** | **Split**: every N pages, custom ranges (`1-3, 4, 5-`), or before each selected page. You get a ZIP, or separate files in a folder you pick. |
 | **Extract pages** | Select pages and press E (or right-click → **Save selected pages as PDF**). |
+| **Write on a page** | Right-click a page and choose **Write on the page…**, or press W in the preview. T writes text, D today's date, V a tick, X a cross and S your signature (drawn, or a picture of it). Click what you wrote to choose it: drag it to move it, drag its corner or press + and − to resize it, the arrow keys nudge it, and Delete removes it. Double-click text (or press Enter) to change it. It's saved as part of the page, over what was erased, and under form fields, as PDF viewers show them. Text uses Liberation Sans (like Arial), which writes Latin, Greek and Cyrillic letters. |
 | **Erase part of a page** | Right-click a page and choose **Erase part of the page…**, or press E in the preview. B erases with a box and C with a circle, whose size changes with + and −. Comments and links the eraser touches go too. Form fields always stay, and can still be filled in and signed in. |
 | **Delete / duplicate** | Del and Ctrl+D, or the toolbar. Everything can be undone (Ctrl+Z / Ctrl+Y). |
 | **Blank pages** | **Blank page** in the header, or right-click → **Insert blank page after**. |

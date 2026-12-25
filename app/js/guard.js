@@ -9,11 +9,11 @@ import { normAngle } from './util.js';
 
 const warned = new Set(); // ids of signed sources whose warning was answered "keep"
 
-/** Whether pages are exactly all of the source's pages, in order and unrotated. */
+/** Whether pages are exactly all of the source's pages, in order, unrotated, with nothing erased or written on them. */
 function intact(pages, source) {
   return (
     pages.length === source.pageCount &&
-    pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0 && !p.erased)
+    pages.every((p, i) => p.type === 'pdf' && p.sourceId === source.id && p.index === i && normAngle(p.rotation) === 0 && !p.erased && !p.added)
   );
 }
 

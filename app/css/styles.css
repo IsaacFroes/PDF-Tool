@@ -194,10 +194,10 @@ a { color: var(--select); text-underline-offset: 2px; }
 .divider { width: 1px; height: 22px; background: var(--border); margin: 0 4px; flex: none; }
 .topbar .divider { background: var(--bar-line); }
 
-/* Buttons on the ink bar, and on the eraser's */
-:is(.topbar, .eraser-bar) .btn:not(.primary) { background: transparent; border-color: var(--bar-line); color: var(--bar-text); }
-:is(.topbar, .eraser-bar) .btn:not(.primary):hover:not(:disabled) { background: var(--bar-2); }
-:is(.topbar, .eraser-bar) .btn:not(.primary):active:not(:disabled) { background: var(--bar-line); }
+/* Buttons on the ink bar, and on the preview's tool bars */
+:is(.topbar, .tool-bar) .btn:not(.primary) { background: transparent; border-color: var(--bar-line); color: var(--bar-text); }
+:is(.topbar, .tool-bar) .btn:not(.primary):hover:not(:disabled) { background: var(--bar-2); }
+:is(.topbar, .tool-bar) .btn:not(.primary):active:not(:disabled) { background: var(--bar-line); }
 .topbar .icon-btn { color: var(--bar-text-2); }
 .topbar .icon-btn:hover:not(:disabled) { background: var(--bar-2); color: var(--bar-text); }
 .topbar .btn:focus-visible, .topbar .icon-btn:focus-visible { outline-color: var(--primary); }
@@ -562,7 +562,7 @@ body.sorting .card.cont:not(.first) .tab { display: none; }
   pointer-events: none;
 }
 .card.loaded .sheet img { opacity: 1; }
-.card.blank .sheet img { display: none; }
+.card.blank:not(.loaded) .sheet img { display: none; }
 .card:not(.loaded):not(.blank) .sheet::after {
   content: "";
   position: absolute;
@@ -1145,8 +1145,8 @@ body.asking .busy { visibility: hidden; }
 .preview .icon-btn { color: #d4d6db; }
 .preview .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); color: #fff; }
 
-/* The eraser: its bar, under the preview's, and what follows the mouse on the page */
-.eraser-bar {
+/* The preview's tools, writing and the eraser: a bar under the preview's, and what's on the page */
+.tool-bar {
   display: flex;
   align-items: center;
   gap: 8px 16px;
@@ -1157,9 +1157,9 @@ body.asking .busy { visibility: hidden; }
   background: var(--bar);
   color: var(--bar-text);
 }
-.eraser-bar[hidden] { display: none; }
-.eraser-shapes { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--bar-line); border-radius: var(--radius-sm); }
-.eraser-shapes button {
+.tool-bar[hidden] { display: none; }
+.tool-choices { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--bar-line); border-radius: var(--radius-sm); }
+.tool-choices button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1174,21 +1174,36 @@ body.asking .busy { visibility: hidden; }
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
-.eraser-shapes button:hover { background: var(--bar-2); }
-.eraser-shapes button[aria-pressed="true"] { background: var(--bar-text); color: var(--bar); }
-:is(.eraser-shapes button, .eraser-size input, .pv-nav):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.eraser-shapes .icon { width: 16px; height: 16px; }
-.eraser-size { display: flex; align-items: center; gap: 10px; font-weight: 600; }
-.eraser-size[hidden] { display: none; }
-.eraser-size input { width: 120px; accent-color: var(--select); color-scheme: dark; border-radius: 3px; }
-.eraser-hint { flex: 1 1 0; min-width: 0; line-height: 1.35; text-wrap: pretty; }
-.eraser-hint p { margin: 0; }
-#eraser-how { font-size: 13px; font-weight: 600; }
-#eraser-note { font-size: 12.5px; color: var(--bar-text-2); }
-.eraser-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.eraser-end .btn { margin-left: 6px; }
+.tool-choices button:hover { background: var(--bar-2); }
+.tool-choices button[aria-pressed="true"] { background: var(--bar-text); color: var(--bar); }
+.tool-choices button:not(:has(span)) { padding: 0 8px; }
+:is(.tool-choices button, .tool-size input, .pv-nav):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tool-choices .icon { width: 16px; height: 16px; }
+.tool-size { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.tool-size[hidden] { display: none; }
+.tool-size input { width: 120px; accent-color: var(--select); color-scheme: dark; border-radius: 3px; }
+.tool-hint { flex: 1 1 0; min-width: 0; line-height: 1.35; text-wrap: pretty; }
+.tool-hint p { margin: 0; }
+:is(#eraser-how, #writer-how) { font-size: 13px; font-weight: 600; }
+:is(#eraser-note, #writer-note) { font-size: 12.5px; color: var(--bar-text-2); }
+.tool-end { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.tool-end .btn { margin-left: 6px; }
 .preview .icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); color: #fff; }
-.eraser-layer { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; user-select: none; }
+/* The signature written: on white, as on the page. */
+.writer-sign { display: flex; align-items: center; gap: 6px; }
+.writer-sign[hidden], .writer-sign-look[hidden] { display: none; }
+.writer-sign-look { display: grid; place-items: center; height: 32px; padding: 3px 8px; border-radius: var(--radius-sm); background: #fff; }
+.writer-sign-look img { display: block; max-width: 120px; max-height: 26px; }
+/* What's written on the page, chosen, or being typed: in the page's blue, as on white. */
+.writer-layer { position: absolute; inset: 0; z-index: 1; cursor: crosshair; touch-action: none; user-select: none; }
+.writer-layer[data-tool="text"] { cursor: text; }
+.writer-layer.over { cursor: move; }
+.pv-canvas-wrap .writer-layer canvas { position: absolute; inset: 0; width: 100%; height: 100%; background: transparent; box-shadow: none; pointer-events: none; }
+.writer-box { position: absolute; pointer-events: none; border: 1.5px solid #1f4e9c; border-radius: 2px; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85); }
+.writer-box[hidden] { display: none; }
+.writer-handle { position: absolute; right: -6px; bottom: -6px; width: 11px; height: 11px; border: 1.5px solid #1f4e9c; border-radius: 2px; background: #fff; cursor: nwse-resize; pointer-events: auto; }
+.writer-text { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 0; outline: 1px dashed #1f4e9c; outline-offset: 2px; background: transparent; color: #000; caret-color: #1f4e9c; resize: none; overflow: hidden; white-space: pre; transform-origin: 0 0; user-select: text; }
+.eraser-layer { position: absolute; inset: 0; z-index: 3; cursor: crosshair; touch-action: none; user-select: none; }
 .eraser-layer.circle { cursor: none; }
 .eraser-layer.nothing { cursor: default; }
 .eraser-layer.nothing .eraser-cursor { display: none; }
@@ -1212,7 +1227,8 @@ body.asking .busy { visibility: hidden; }
 .pv-sheet { position: relative; }
 
 /* Form fields over the page. It's always white, so their colours don't change with light and dark. */
-.form-layer { position: absolute; inset: 0; color-scheme: light; }
+.form-layer { position: absolute; inset: 0; z-index: 2; color-scheme: light; pointer-events: none; }
+.form-layer .form-field { pointer-events: auto; }
 .form-layer .form-field {
   position: absolute;
   margin: 0;
@@ -1264,7 +1280,7 @@ body.asking .busy { visibility: hidden; }
   .topbar-actions .btn:not(.primary) .label { display: none; }
   .topbar-actions .btn:not(.primary) { padding: 0 9px; }
   .status-tip { display: none; }
-  .eraser-hint { order: 1; flex-basis: 100%; }
+  .tool-hint { order: 1; flex-basis: 100%; }
 }
 @media (max-width: 860px) {
   .body { grid-template-columns: 1fr; }
@@ -1284,8 +1300,10 @@ body.asking .busy { visibility: hidden; }
   .workspace { padding: 16px; }
 }
 @media (max-width: 640px) {
-  .eraser-size { order: 1; flex-basis: 100%; }
-  .eraser-size input { flex: 1; }
+  .tool-size { order: 1; flex-basis: 100%; }
+  .tool-size input { flex: 1; }
+  .tool-choices button:has(span) { padding: 0 8px; }
+  .tool-choices button span { display: none; }
 }
 @media (max-width: 560px) {
   .brand span, #btn-blank, #btn-help, .divider { display: none; }

@@ -3,6 +3,7 @@
 
 import { state } from './store.js';
 import { erasedKey, paintErased } from './erase.js';
+import { addedKey, paintAdded } from './added.js';
 import { annotsLeft, drawFields, withValues } from './forms.js';
 import { WITH_VALUES, drawAnnotations } from './pdfjs.js';
 import { imageLayout, layoutKey } from './geometry.js';
@@ -28,11 +29,13 @@ function limitScale(w, h, scale) {
 /**
  * Draw a page onto a new canvas. scale is pixels per PDF point; rotation is
  * applied on top of the page's own orientation. bare: a page with something
- * erased without the form fields, links and comments it still has.
+ * erased without the form fields, links and comments it still has, nor what's
+ * written on it. added: false to leave out what's written on it.
  */
-export async function renderPage(page, { scale, rotation = 0, bare = false }) {
+export async function renderPage(page, { scale, rotation = 0, bare = false, added = true }) {
   const source = page.sourceId ? state.sources.get(page.sourceId) : null;
   scale = limitScale(page.w, page.h, scale);
+  const items = added && !bare ? page.added : null;
 
   if (page.type === 'pdf') {
     const pdfPage = await source.pdf.getPage(page.index + 1);
@@ -40,8 +43,10 @@ export async function renderPage(page, { scale, rotation = 0, bare = false }) {
     const canvas = makeCanvas(viewport.width, viewport.height);
     const canvasContext = canvas.getContext('2d');
     let { values } = page;
-    const left = page.erased ? await annotsLeft(source, page) : null;
-    const hidden = bare ? left.hidden : left?.fields;
+    // In a PDF that's kept as such, what's written is under its form fields and notes.
+    const under = items && source.lib ? items : null;
+    const left = page.erased || under ? await annotsLeft(source, page) : null;
+    const hidden = bare || under ? left.hidden : left?.fields;
     if (hidden?.length) {
       values = { ...values };
       for (const id of hidden) values[id] = { ...values[id], noView: true };
@@ -51,11 +56,16 @@ export async function renderPage(page, { scale, rotation = 0, bare = false }) {
     );
     await draw(values).promise;
     if (page.erased) paintErased(canvas, page, page.erased, scale, normAngle(rotation));
-    if (left?.fields && !bare) {
+    if (under) {
+      await paintAdded(canvas, page, under, scale, normAngle(rotation));
+      if (left.hidden.length) await drawAnnotations(pdfPage, left.hidden, (options) => draw(page.values, options));
+    } else if (left?.fields && !bare) {
       // The fields by themselves, over what's left: nothing that was erased may show through them.
       if (source.lib) await drawFields(source, page.index, page.values, canvasContext, viewport, WITH_VALUES);
       else await drawAnnotations(pdfPage, left.fields, (options) => draw(page.values, options));
     }
+    // A PDF made into a picture has them in it, and what's written over it.
+    if (items && !under) await paintAdded(canvas, page, items, scale, normAngle(rotation));
     pdfPage.cleanup();
     return canvas;
   }
@@ -77,6 +87,10 @@ export async function renderPage(page, { scale, rotation = 0, bare = false }) {
     ctx.drawImage(source.img, box.x, page.h - box.y - box.h, box.w, box.h);
     if (page.erased) paintErased(canvas, page, page.erased, scale, rot);
   }
+  if (items) {
+    ctx.resetTransform();
+    await paintAdded(canvas, page, items, scale, rot);
+  }
   return canvas;
 }
 
@@ -87,12 +101,13 @@ const inflight = new Map(); // key -> Promise
 const queue = [];
 let running = 0;
 
-/** Pages that look the same share a key (and so a thumbnail). Blank pages need none. */
+/** Pages that look the same share a key (and so a thumbnail). Blank pages need none, unless something's written on them. */
 export function thumbKey(page) {
   const erased = page.erased ? `:erased ${erasedKey(page.erased)}` : '';
-  if (page.type === 'pdf') return `pdf:${page.sourceId}:${page.index}${page.values ? `:${JSON.stringify(page.values)}` : ''}${erased}`;
-  if (page.type === 'image') return `img:${page.sourceId}:${layoutKey(page.layout)}${erased}`;
-  return null;
+  const added = page.added ? `:added ${addedKey(page.added)}` : '';
+  if (page.type === 'pdf') return `pdf:${page.sourceId}:${page.index}${page.values ? `:${JSON.stringify(page.values)}` : ''}${erased}${added}`;
+  if (page.type === 'image') return `img:${page.sourceId}:${layoutKey(page.layout)}${erased}${added}`;
+  return added ? `blank:${page.w}x${page.h}${added}` : null;
 }
 
 export const cachedThumb = (key) => cache.get(key);

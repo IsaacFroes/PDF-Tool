@@ -71,6 +71,27 @@ export function parseRanges(text, total) {
   return { groups };
 }
 
+const scripts = new Map();
+
+/** Load a script of app/vendor, once, which sets window[global]. failure: what to say if it can't be. */
+export function loadScript(file, global, failure = t('Part of PDF Tool couldn’t be loaded. Try again, or install it again.')) {
+  if (window[global]) return Promise.resolve();
+  if (!scripts.has(file)) {
+    scripts.set(file, new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = new URL(`../vendor/${file}`, import.meta.url).href;
+      script.onload = resolve;
+      script.onerror = () => {
+        scripts.delete(file);
+        script.remove();
+        reject(new Error(failure));
+      };
+      document.head.append(script);
+    }));
+  }
+  return scripts.get(file);
+}
+
 export function canvasToBlob(canvas, type = 'image/png', quality) {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t('The image couldn’t be encoded.')))), type, quality);

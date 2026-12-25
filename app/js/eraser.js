@@ -17,9 +17,9 @@ const shapes = $$('[data-shape]', bar);
 const saved = prefs.get('eraser', { shape: 'box', size: 40 });
 let shape = saved.shape === 'circle' ? 'circle' : 'box';
 let on = false;
-let shown = null; // { page, sheet, fields, layer, redraw, onErased }: the page in the preview
+let shown = null; // { page, sheet, fields, written, layer, redraw, onErased }: the page in the preview
 let stroke = null; // what's being erased: { id, points } or { id, from, to }, in pixels of the sheet
-let overField = null; // the id of the page, if something was erased over one of its form fields
+let over = null; // { id: of the page, what: 'field' | 'writing' }, if something was erased over one of those
 size.value = saved.size;
 
 export const erasing = () => on;
@@ -27,7 +27,7 @@ export const erasing = () => on;
 export function setErasing(value) {
   on = value;
   stroke = null;
-  overField = null;
+  over = null;
   bar.hidden = !on;
   button.setAttribute('aria-pressed', String(on));
   if (!shown) return;
@@ -39,11 +39,13 @@ export function setErasing(value) {
 
 /**
  * The preview shows a page, on a canvas in sheet, an element of the same size. fields:
- * boxes where its form fields are, which aren't erased. redraw() draws it again.
- * onErased(commit) gets to make the change, with the canvas showing it.
+ * boxes where its form fields are, which aren't erased; written: those of what's written
+ * on it, which isn't either. redraw() draws it again. onErased(commit, { overWritten })
+ * gets to make the change, with the canvas showing it: if it was over what's written,
+ * that's to be drawn again.
  */
-export function eraserPage(page, sheet = null, { fields = [], redraw, onErased } = {}) {
-  shown = page ? { page, sheet, fields, redraw, onErased, layer: null } : null;
+export function eraserPage(page, sheet = null, { fields = [], written = [], redraw, onErased } = {}) {
+  shown = page ? { page, sheet, fields, written, redraw, onErased, layer: null } : null;
   stroke = null;
   if (shown && on) addLayer();
   update();
@@ -70,7 +72,7 @@ function update() {
  * the room for the page on that, so it's before working out how large the page is shown.
  */
 export function eraserHint(page) {
-  if (overField !== page.id) overField = null;
+  if (over?.id !== page.id) over = null;
   const blank = page.type === 'blank';
   say('#eraser-how',
     blank ? t('There’s nothing to erase on a blank page.') :
@@ -78,7 +80,8 @@ export function eraserHint(page) {
     t('Drag a box over what you want to erase.'));
   say('#eraser-note',
     blank ? '' :
-    overField ? t('Form fields stay: to remove what’s in one, clear it.') :
+    over?.what === 'field' ? t('Form fields stay: to remove what’s in one, clear it.') :
+    over?.what === 'writing' ? t('What you wrote stays: to remove it, choose it while writing on the page, and press Delete.') :
     page.type === 'pdf' && !state.sources.get(page.sourceId).raster
       ? t('It’s left out of the PDF you save, not just covered. The page is saved as a picture, and the rest of its text can still be searched.')
       : t('It’s left out of the PDF you save, not just covered.'));
@@ -218,12 +221,14 @@ function up(e) {
 }
 
 function finish(mark) {
-  const { page, fields, onErased } = shown;
+  const { page, fields, written, onErased } = shown;
   // Dragged only outside the page, the circle erases nothing.
   if (!touches([mark], { x: 0, y: 0, w: page.w, h: page.h })) return;
-  onErased(() => erase(page.id, mark));
-  if (!fields.some((box) => touches([mark], box))) return;
-  overField = page.id;
+  const overWritten = written.some((box) => touches([mark], box));
+  onErased(() => erase(page.id, mark), { overWritten });
+  const what = fields.some((box) => touches([mark], box)) ? 'field' : overWritten ? 'writing' : null;
+  if (!what) return;
+  over = { id: page.id, what };
   eraserHint(page);
 }
 
@@ -255,5 +260,5 @@ const paint = (points) => paintMark(circleMark(points));
 
 function paintMark(mark) {
   const canvas = shown.sheet.querySelector('canvas');
-  paintErased(canvas, shown.page, [mark], canvas.width / visualSize(shown.page)[0], shown.page.rotation, shown.fields);
+  paintErased(canvas, shown.page, [mark], canvas.width / visualSize(shown.page)[0], shown.page.rotation, [...shown.fields, ...shown.written]);
 }
