@@ -5,7 +5,7 @@
 <p align="center"><b>Merge, split, fill in and sign PDFs on your own computer.</b><br>
 Free and open source. No account. Your files are never uploaded.</p>
 
-<p align="center"><a href="https://github.com/IsaacFroes/PDF-Tool/releases/latest"><b>Download PDF Tool</b></a> for Windows, macOS or Linux</p>
+<p align="center"><a href="https://github.com/IsaacFroes/PDF-Tool/releases/latest"><b>Download PDF Tool</b></a> for Windows, macOS or Linux · <a href="CHANGELOG.md">What's new</a></p>
 
 ![PDF Tool with five documents open: their pages in a grid, each file with its own colour, shown half in light mode and half in dark mode](docs/images/pdf-tool.png)
 

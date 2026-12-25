@@ -1,7 +1,8 @@
 # Developing PDF Tool
 
 What PDF Tool does and how to use it is in the [README](README.md); its look, colours
-and type in [DESIGN.md](DESIGN.md).
+and type in [DESIGN.md](DESIGN.md); what each version brought in
+[CHANGELOG.md](CHANGELOG.md).
 
 **How it's made:** the app is the web page in `app`, drawn by
 [Electron](https://www.electronjs.org), which comes with it. The page runs in a sandbox
@@ -34,7 +35,9 @@ that PDF Tool starts, opens files and signs.
   `Setup.exe`, `portable.zip`, `mac-arm64.zip`, `mac-x64.zip`, `linux-x64.deb` and
   `linux-x64.tar.gz`;
 - one `SHA256SUMS.txt` has the checksums of all of them. A file that isn't in it, or doesn't
-  match it, isn't installed. Upload it with the rest before publishing the release.
+  match it, isn't installed. Upload it with the rest before publishing the release;
+- `CHANGELOG.md` gets the new version at the top, with its date and what it brings, in the
+  words of the release's notes.
 
 On Windows, PDF Tool runs the new version's `Setup.exe /quiet /update /dir=<its folder>` when
 it closes, with `/open` when it has to open again. Setup puts everything back if it can't
