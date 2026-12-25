@@ -53,18 +53,20 @@ SIGN = """(async (files, digest) => {
   const call = (action, fields) => fetch(`/__pdftool_sign/${action}`, { method: 'POST', body: new URLSearchParams({ ...fields, lang: 'en' }) })
     .then(async (r) => ({ status: r.status, ...(await r.json()) }));
   const out = {};
-  for (const [kind, pfx] of Object.entries(files)) {
-    out[kind] = { inspect: await call('inspect', { pfx, password: PASSWORD }), sign: await call('sign', { pfx, password: PASSWORD, digest }) };
+  for (const [kind, { pfx, password }] of Object.entries(files)) {
+    out[kind] = { inspect: await call('inspect', { pfx, password }), sign: await call('sign', { pfx, password, digest }) };
   }
-  out.check = await call('check', { pfx: files.aes, password: PASSWORD });
-  out.wrong = (await call('inspect', { pfx: files.aes, password: 'wrong' })).code;
+  out.check = await call('check', files.aes);
+  out.wrong = (await call('inspect', { pfx: files.aes.pfx, password: 'wrong' })).code;
   return out;
 })"""
 PASSWORD = "check ñ"
+EXPORT_PASSWORD = "check-export"  # macOS's security tool takes only plain ones
 
 
 def make_certificate_files():
-    """A made-up authority and a person it certifies, in .pfx files encrypted with AES and 3DES: (files, certificate)."""
+    """A made-up authority and a person it certifies, in .pfx files encrypted with AES and 3DES, and
+    one to export again with a plain password: ({kind: {pfx, password}}, the one to export, certificate)."""
     import datetime
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -84,30 +86,31 @@ def make_certificate_files():
     authority_key, key = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
     authority = certificate(name("PDF Tool Check Authority"), authority_key, name("PDF Tool Check Authority"), authority_key, True)
     person = certificate(name("Check Person"), key, authority.subject, authority_key, False)
-    triple_des = (serialization.PrivateFormat.PKCS12.encryption_builder().kdf_rounds(2048)
-                  .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC).hmac_hash(hashes.SHA1()).build(PASSWORD.encode()))
+    triple_des = lambda password: (serialization.PrivateFormat.PKCS12.encryption_builder().kdf_rounds(2048)
+                                   .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC).hmac_hash(hashes.SHA1()).build(password.encode()))
     files = {
         "aes": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], serialization.BestAvailableEncryption(PASSWORD.encode())),
-        "3des": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], triple_des),
+        "3des": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], triple_des(PASSWORD)),
     }
-    return {kind: base64.b64encode(data).decode() for kind, data in files.items()}, person
+    to_export = pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], triple_des(EXPORT_PASSWORD))
+    return {kind: {"pfx": base64.b64encode(data).decode(), "password": PASSWORD} for kind, data in files.items()}, to_export, person
 
 
-def exported_again(pfx, folder):
+def exported_again(data, folder):
     """The certificate file imported into the system's own store and exported from it: a
     keychain of its own on macOS, an NSS database on Linux. (kind, base64), or None elsewhere."""
     run = lambda *args: subprocess.run(args, check=True, capture_output=True, timeout=60)
     source, exported = os.path.join(folder, "check.p12"), os.path.join(folder, "exported.p12")
     with open(source, "wb") as f:
-        f.write(base64.b64decode(pfx))
+        f.write(data)
     if sys.platform == "darwin":
         keychain, secret = os.path.join(folder, "check.keychain-db"), "check"
         run("security", "create-keychain", "-p", secret, keychain)
         try:
             run("security", "unlock-keychain", "-p", secret, keychain)
-            run("security", "import", source, "-k", keychain, "-P", PASSWORD, "-A")
+            run("security", "import", source, "-k", keychain, "-P", EXPORT_PASSWORD, "-A")
             run("security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k", secret, keychain)
-            run("security", "export", "-k", keychain, "-t", "identities", "-f", "pkcs12", "-P", PASSWORD, "-o", exported)
+            run("security", "export", "-k", keychain, "-t", "identities", "-f", "pkcs12", "-P", EXPORT_PASSWORD, "-o", exported)
         finally:
             subprocess.run(["security", "delete-keychain", keychain], capture_output=True, timeout=60)
         kind = "keychain"
@@ -115,13 +118,13 @@ def exported_again(pfx, folder):
         database = "sql:" + os.path.join(folder, "nss")
         os.makedirs(database[4:])
         run("certutil", "-N", "-d", database, "--empty-password")  # NSS's certutil
-        run("pk12util", "-i", source, "-d", database, "-W", PASSWORD, "-K", "")
-        run("pk12util", "-o", exported, "-n", "check", "-d", database, "-W", PASSWORD, "-K", "")
+        run("pk12util", "-i", source, "-d", database, "-W", EXPORT_PASSWORD, "-K", "")
+        run("pk12util", "-o", exported, "-n", "check", "-d", database, "-W", EXPORT_PASSWORD, "-K", "")
         kind = "nss"
     else:
         return None
     with open(exported, "rb") as f:
-        return kind, base64.b64encode(f.read()).decode()
+        return kind, {"pfx": base64.b64encode(f.read()).decode(), "password": EXPORT_PASSWORD}
 
 
 def der(data, pos):
@@ -216,9 +219,9 @@ def find_window():
 def main():
     program, picture = sys.argv[1:]
     folder = tempfile.mkdtemp(prefix="pdftool-check-")
-    certificate_files, person = make_certificate_files()
+    certificate_files, to_export, person = make_certificate_files()
     try:
-        again = exported_again(certificate_files["3des"], folder)
+        again = exported_again(to_export, folder)
     except subprocess.CalledProcessError as failed:
         sys.exit(f"Exporting the certificate file again failed: {' '.join(failed.cmd[:2])}: {failed.stderr.decode(errors='replace').strip()}")
     if again:
@@ -244,7 +247,7 @@ def main():
             time.sleep(0.5)
         print(f"Looked after {time.time() - started:.1f} s")
         digest = hashlib.sha256(b"A document to sign").digest()
-        expression = f"{SIGN.replace('PASSWORD', json.dumps(PASSWORD))}({json.dumps(certificate_files)}, {json.dumps(digest.hex())})"
+        expression = f"{SIGN}({json.dumps(certificate_files)}, {json.dumps(digest.hex())})"
         answers = ask(socket, "Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)["result"].get("value") or {}
         look["signed"] = all(
             answers.get(kind, {}).get("inspect", {}).get("certificate", {}).get("name") == "Check Person"
