@@ -25,6 +25,7 @@ add_app() {
     rm -f "$1/default_app.asar"
     mkdir -p "$1/app"
     cp desktop/*.js "$1/app/"
+    cp packaging/eu-authorities.txt "$1/app/"  # the EU's authorities, for signer.js
     sed "s/\"version\": \"0.0.0\"/\"version\": \"$version\"/" desktop/package.json > "$1/app/package.json"
     cp -R app "$1/app/www"
 }

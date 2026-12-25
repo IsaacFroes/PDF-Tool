@@ -29,7 +29,8 @@ Free and open source. No account. Your files are never uploaded.</p>
 - **Print** the pages as you see them, with what you filled in, wrote and erased.
 - **Get your work back** if PDF Tool crashes or the power goes before you save.
 
-It works the same on Windows, macOS and Linux (signing needs Windows), in English,
+It works the same on Windows, macOS and Linux (on a Mac and on Linux it signs with a
+certificate file), in English,
 Spanish and Portuguese, in light or dark mode. It brings everything it needs: no
 browser, Word or anything else has to be installed.
 
@@ -138,6 +139,9 @@ Click **Sign**, choose a certificate and click **Sign and save**. PDF Tool can s
 - ID cards in a card reader, such as the DNIe: put it in the reader and click
   **Refresh**, and Windows asks for your PIN;
 - certificate files (`.pfx` or `.p12`).
+
+On a Mac and on Linux, PDF Tool signs with certificate files; certificates installed in
+the system and ID cards need the Windows version.
 
 The signature shows on the page as a stamp with your name and the date. You can move it,
 resize it, and add your handwritten signature to it. A trusted timestamp is added too, so
@@ -265,7 +269,7 @@ those on the EU Trusted List.
 | **Maximum file size** | For upload forms with a size limit: in the **Save PDF** dialog, open **File size**, tick **Keep the PDF under a maximum size** and type it in MB (Split has the same option, for each file). PDF Tool makes the PDF only as small as needed, with the best quality that fits: first without losing anything, then by making its photos and scans lighter (text stays text). If that's still not enough, it offers to turn the pages into images. 1 MB counts as 1,000,000 bytes, so the file fits however the site counts. |
 | **Passwords** | In the **Save PDF** dialog, open **Password**, tick **Require a password to open the PDF** and type the password twice. The PDF is encrypted with AES-256 (Split has the same option). A password-protected PDF asks for its password when you open it; what you save from it gets the same password (extracted pages too), unless you untick the box to remove it or type another one. |
 | **Fill in forms** | Double-click a page of a PDF with fillable fields (or click **Fill in** in the message that appears) and type in its fields, tick its boxes or choose from its lists. Z makes the page larger. What you fill in shows on the page, can be undone, and stays editable in the saved PDF. A place left for a signature says **Sign here**: click it to sign there. |
-| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files. The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; open **What the stamp shows** to tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**, or click **Sign here** on it in the preview. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. The password, file size, page numbers and the rest are under **More options**; **Don't sign** goes back to saving without a signature. |
+| **Sign (digital signature)** | Click **Sign** (or open **Digital signature** in the **Save PDF** dialog), choose a certificate and click **Sign and save**. Works with certificates installed in Windows (for example from the FNMT), ID cards in a card reader such as the DNIe (Windows asks for the PIN), and `.pfx`/`.p12` certificate files (on macOS and Linux, certificate files only). The signature shows as a stamp: click **Change place or size…** to drag it anywhere on any page and resize it; open **What the stamp shows** to tick what it shows (name, DNI/NIE, date, time, reason, location, issuer, and your handwritten signature or logo). If the PDF has empty signature fields (boxes left for signatures), choose one under **Sign in**, or click **Sign here** on it in the preview. A trusted timestamp and long-term validation data are added, and the certificate is checked for revocation first. PDF Tool remembers all of this for next time. The password, file size, page numbers and the rest are under **More options**; **Don't sign** goes back to saving without a signature. |
 | **Check signatures** | Open a signed PDF and click its **N signatures** badge in the file list (or **Check** in the message that appears). Each signature shows whether the document is unchanged since it was signed, who signed, when, whether the certificate is trusted and not revoked, and what was added afterwards. |
 | **Fields for others to sign** | In the **Save PDF** dialog, under **Signature fields for others**, type a name, click **Add a field…** and place the box. Works with or without signing yourself. |
 | **PDF to images** | **To images**: PNG or JPG at 72–300 DPI. |
@@ -356,8 +360,12 @@ click **Refresh**. The DNIe has two certificates: use the one marked **For signi
 <details>
 <summary><b>Can I sign on a Mac or on Linux?</b></summary>
 
-No. Everything else works the same on the three systems, but signing, and checking
-whether a signature's certificate is trusted, need the Windows version.
+Yes, with a certificate file (`.pfx` or `.p12`): timestamps, long-term validation, the
+revocation check and the rest work as on Windows. A certificate in the Mac's Keychain can
+be saved as a file in Keychain Access (**File > Export Items**, as `.p12`), and one in
+Firefox under **Settings > Privacy & Security > View Certificates > Your Certificates >
+Backup**. ID cards such as the DNIe, and checking whether the certificate of a signature
+in a PDF you receive is trusted, need the Windows version.
 
 </details>
 
@@ -407,10 +415,10 @@ file, where its pages start, with that file's own bookmarks inside it.
 <details>
 <summary>Standards, timestamps, long-term validation, revocation, certifying and more</summary>
 
-- Signing needs the Windows version. The PDF never leaves the app: only a fingerprint
-  (SHA-256 hash) of it goes to PDF Tool's own helper on this computer, which signs it
-  with your certificate through Windows. Nothing else can use that helper through PDF
-  Tool: it doesn't listen on the network, and only PDF Tool's window talks to it.
+- The PDF never leaves the app: only a fingerprint (SHA-256 hash) of it is signed, on
+  Windows by PDF Tool's own helper through Windows, and on macOS and Linux by PDF Tool
+  itself with your certificate file. Nothing else can sign through PDF Tool: it doesn't
+  listen on the network, and only PDF Tool's window can ask.
 - Signatures follow PAdES (the European standard for signed PDFs, SHA-256),
   which Adobe Acrobat Reader and validators such as VALIDe or AutoFirma
   check. With a timestamp and long-term validation they are PAdES B-LTA.
@@ -431,10 +439,12 @@ file, where its pages start, with that file's own bookmarks inside it.
   certificate numbers, never the document. If some data can't be had, the PDF
   is saved signed and a message says what's missing.
 - **Revoked certificates:** before signing, PDF Tool asks the certificate's
-  issuer online (OCSP or CRL, through Windows) whether it has been revoked. A
-  revoked certificate can't sign. If the answer can't be had (no internet, or
-  a certificate from an authority that neither Windows nor the EU Trusted List
-  knows), you're asked whether to sign anyway.
+  issuer online (OCSP or CRL) whether it has been revoked. A revoked
+  certificate can't sign. If the answer can't be had (no internet, or a
+  certificate from an authority PDF Tool doesn't trust), you're asked whether
+  to sign anyway. PDF Tool trusts the authorities on the EU Trusted List and,
+  on Windows, those Windows trusts; on macOS and Linux, those of the list built
+  into PDF Tool (Mozilla's, which Firefox uses).
 - **Signature fields:** a PDF prepared with empty signature fields (a box for
   each person who signs) can be signed in them: choose the field under
   **Sign in** in the Save dialog, and the stamp fills that box. Fields already

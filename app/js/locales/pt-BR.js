@@ -832,5 +832,6 @@ export default {
   "Couldn’t print: {reason}": "Não foi possível imprimir: {reason}",
   "PDF Tool can’t print from here.": "O PDF Tool não pode imprimir daqui.",
   "the printer didn’t take the job": "a impressora não aceitou o trabalho",
-  "the printer’s settings can’t be used": "não é possível usar as configurações da impressora"
+  "the printer’s settings can’t be used": "não é possível usar as configurações da impressora",
+  "Sign with your certificate file. Certificates installed on the computer and ID cards can only be used in PDF Tool for Windows.": "Assine com seu arquivo de certificado. Certificados instalados no computador e cartões de identidade só podem ser usados no PDF Tool para Windows."
 };

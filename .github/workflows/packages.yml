@@ -23,7 +23,7 @@ jobs:
       - name: Check that it starts and opens files
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client cryptography
           xvfb-run -a "$RUNNER_TEMP/venv/bin/python" packaging/check.py /usr/bin/pdf-tool linux.png
       - uses: actions/upload-artifact@v7
         if: always()
@@ -42,7 +42,7 @@ jobs:
       - name: Check that it starts and opens files
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client cryptography
           mkdir "$RUNNER_TEMP/unpacked"
           ditto -xk dist/PDF-Tool-*-mac-arm64.zip "$RUNNER_TEMP/unpacked"
           "$RUNNER_TEMP/venv/bin/python" packaging/check.py "$RUNNER_TEMP/unpacked/PDF Tool/PDF Tool.app/Contents/MacOS/PDF Tool" mac-arm64.png
@@ -67,7 +67,7 @@ jobs:
       - name: Check that it starts and opens files
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet websocket-client cryptography
           mkdir "$RUNNER_TEMP/unpacked"
           ditto -xk packages/dist/PDF-Tool-*-mac-x64.zip "$RUNNER_TEMP/unpacked"
           "$RUNNER_TEMP/venv/bin/python" packaging/check.py "$RUNNER_TEMP/unpacked/PDF Tool/PDF Tool.app/Contents/MacOS/PDF Tool" mac-x64.png

@@ -3,10 +3,12 @@
     python packaging/check.py PROGRAM PICTURE.png
 
 It starts PROGRAM with a PDF, an image and a Word document made here, looks at what its
-window shows, saves a picture of it, and closes it. .github/workflows/packages.yml runs
-this for macOS and Linux. Needs: pip install websocket-client
+window shows, signs with two certificate files made here (for a made-up authority), saves
+a picture of the window, and closes it. .github/workflows/packages.yml runs this for macOS
+and Linux. Needs: pip install websocket-client cryptography
 """
 import base64
+import hashlib
 import io
 import json
 import os
@@ -41,6 +43,89 @@ LOOK = """(async () => ({
   outside: await fetch('/%2e%2e/main.js').then((r) => r.status),
   node: typeof process + ' ' + typeof require,
 }))()"""
+
+
+# Signing with certificate files: reading them, signing a digest, asking about revocation
+# (the made-up authority isn't trusted, so the answer is "unknown"), a wrong password.
+SIGN = """(async (files, digest) => {
+  const call = (action, fields) => fetch(`/__pdftool_sign/${action}`, { method: 'POST', body: new URLSearchParams({ ...fields, lang: 'en' }) })
+    .then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  const out = {};
+  for (const [kind, pfx] of Object.entries(files)) {
+    out[kind] = { inspect: await call('inspect', { pfx, password: PASSWORD }), sign: await call('sign', { pfx, password: PASSWORD, digest }) };
+  }
+  out.check = await call('check', { pfx: files.aes, password: PASSWORD });
+  out.wrong = (await call('inspect', { pfx: files.aes, password: 'wrong' })).code;
+  return out;
+})"""
+PASSWORD = "check ñ"
+
+
+def make_certificate_files():
+    """A made-up authority and a person it certifies, in .pfx files encrypted with AES and 3DES: (files, certificate)."""
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def certificate(subject, key, issuer, issuer_key, ca):
+        return (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=30)).add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+                .sign(issuer_key, hashes.SHA256()))
+
+    name = lambda cn: x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    authority_key, key = (rsa.generate_private_key(public_exponent=65537, key_size=2048) for _ in range(2))
+    authority = certificate(name("PDF Tool Check Authority"), authority_key, name("PDF Tool Check Authority"), authority_key, True)
+    person = certificate(name("Check Person"), key, authority.subject, authority_key, False)
+    triple_des = (serialization.PrivateFormat.PKCS12.encryption_builder().kdf_rounds(2048)
+                  .key_cert_algorithm(pkcs12.PBES.PBESv1SHA1And3KeyTripleDESCBC).hmac_hash(hashes.SHA1()).build(PASSWORD.encode()))
+    files = {
+        "aes": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], serialization.BestAvailableEncryption(PASSWORD.encode())),
+        "3des": pkcs12.serialize_key_and_certificates(b"check", key, person, [authority], triple_des),
+    }
+    return {kind: base64.b64encode(data).decode() for kind, data in files.items()}, person
+
+
+def der(data, pos):
+    """The DER element at pos: (tag, where it starts, where its content starts, where it ends)."""
+    tag, length, start = data[pos], data[pos + 1], pos + 2
+    if length & 0x80:
+        count = length & 0x7F
+        length, start = int.from_bytes(data[start:start + count], "big"), start + count
+    return tag, pos, start, start + length
+
+
+def inside(data, element):
+    out, pos = [], element[2]
+    while pos < element[3]:
+        out.append(der(data, pos))
+        pos = out[-1][3]
+    return out
+
+
+def signs(cms, digest, person):
+    """Whether cms is person's signature of digest: its messageDigest attribute, and the signature over its attributes."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    try:
+        info = inside(cms, der(cms, 0))  # contentType, [0] content
+        signed_data = inside(cms, inside(cms, info[1])[0])  # ..., signerInfos
+        signer = inside(cms, inside(cms, signed_data[-1])[0])  # version, sid, digestAlgorithm, [0] attributes, signatureAlgorithm, signature
+        attributes = next(e for e in signer if e[0] == 0xA0)
+        signature = next(e for e in signer if e[0] == 0x04)
+        signed = b"\x31" + cms[attributes[1] + 1:attributes[3]]  # signed as a SET
+        if bytes.fromhex("06092a864886f70d0109043122" "0420") + digest not in signed:  # messageDigest
+            return False
+        person.public_key().verify(cms[signature[2]:signature[3]], signed, padding.PKCS1v15(), hashes.SHA256())
+        return True
+    except Exception:
+        return False
 
 
 def make_pdf():
@@ -98,6 +183,7 @@ def find_window():
 def main():
     program, picture = sys.argv[1:]
     folder = tempfile.mkdtemp(prefix="pdftool-check-")
+    certificate_files, person = make_certificate_files()
     files = []
     for name, data in (("a page.pdf", make_pdf()), ("imagen ñ.png", make_png()), ("word.docx", make_docx())):
         files.append(os.path.join(folder, name))
@@ -118,6 +204,16 @@ def main():
                 break
             time.sleep(0.5)
         print(f"Looked after {time.time() - started:.1f} s")
+        digest = hashlib.sha256(b"A document to sign").digest()
+        expression = f"{SIGN.replace('PASSWORD', json.dumps(PASSWORD))}({json.dumps(certificate_files)}, {json.dumps(digest.hex())})"
+        answers = ask(socket, "Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)["result"].get("value") or {}
+        look["signed"] = all(
+            answers.get(kind, {}).get("inspect", {}).get("certificate", {}).get("name") == "Check Person"
+            and signs(base64.b64decode(answers[kind]["sign"].get("cms", "")), digest, person) for kind in certificate_files)
+        look["revocation"] = answers.get("check", {}).get("revocation")
+        look["wrong password"] = answers.get("wrong")
+        if not look["signed"]:
+            print(json.dumps(answers, ensure_ascii=True)[:2000])
         time.sleep(1)
         with open(picture, "wb") as f:
             f.write(base64.b64decode(ask(socket, "Page.captureScreenshot", format="png")["data"]))
@@ -125,7 +221,7 @@ def main():
         process.kill()  # asked to quit, it would ask about the pages that weren't saved
         process.wait(20)
     print(json.dumps(look, ensure_ascii=True, indent=2))
-    expected = {"pages": 3, "shapes": [71, 71, 71], "colour": "3 7 13 16", "signing": 200 if os.name == "nt" else 501, "network": "blocked", "outside": 404, "node": "undefined undefined"}
+    expected = {"pages": 3, "shapes": [71, 71, 71], "colour": "3 7 13 16", "signing": 200, "signed": True, "revocation": "unknown", "wrong password": "password", "network": "blocked", "outside": 404, "node": "undefined undefined"}
     wrong = {key: look.get(key) for key, value in expected.items() if look.get(key) != value}
     if wrong:
         sys.exit(f"Not as expected: {wrong}")

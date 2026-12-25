@@ -604,6 +604,7 @@ const signEls = {
   stop: $('#sign-stop'),
   more: $('#more-group'),
   cardHint: $('#sign-card-hint'),
+  refresh: $('#sign-refresh'),
   list: $('#cert-list'),
   file: $('#cert-file'),
   pfx: $('#pfx-file'),
@@ -633,8 +634,9 @@ const signEls = {
   error: $('#sign-error'),
   ok: $('#save-ok'),
 };
-// status: idle | loading | ready | unsupported | error
-let certs = { status: 'idle', list: [], message: '' };
+// status: idle | loading | ready | unsupported | error. store: whether the computer's own
+// certificates and ID cards can sign here, or only certificate files (macOS and Linux).
+let certs = { status: 'idle', list: [], store: true, message: '' };
 let certsRequest = 0;
 let chosen = null; // the certificate picked in the list, kept while it reloads
 
@@ -902,16 +904,16 @@ function showSignError(message) {
 
 async function loadCertificates() {
   const request = ++certsRequest;
-  certs = { status: 'loading', list: [], message: '' };
+  certs = { status: 'loading', list: [], store: certs.store, message: '' };
   renderCertificates();
   try {
-    const list = await listCertificates();
+    const { list, store } = await listCertificates();
     if (request !== certsRequest) return;
-    certs = { status: 'ready', list: sortCertificates(list), message: '' };
+    certs = { status: 'ready', list: sortCertificates(list), store, message: '' };
   } catch (err) {
     if (request !== certsRequest) return;
     const unsupported = err.code === 'unsupported' || err.code === 'unavailable';
-    certs = { status: unsupported ? 'unsupported' : 'error', list: [], message: err.message };
+    certs = { status: unsupported ? 'unsupported' : 'error', list: [], store: true, message: err.message };
   }
   renderCertificates();
 }
@@ -944,7 +946,9 @@ function describeCertificate(c) {
 function renderCertificates() {
   const box = signEls.list;
   box.replaceChildren();
-  signEls.cardHint.hidden = certs.status !== 'ready' || certs.list.some(isCardSigner);
+  signEls.cardHint.hidden = certs.status !== 'ready' || !certs.store || certs.list.some(isCardSigner);
+  // Nothing to look for again where only certificate files sign.
+  signEls.refresh.hidden = !certs.store;
   if (certs.status === 'loading' || certs.status === 'unsupported' || certs.status === 'error') {
     const note = document.createElement('div');
     note.className = `cert-status${certs.status === 'loading' ? '' : ' error'}`;
@@ -957,7 +961,9 @@ function renderCertificates() {
   } else if (!certs.list.length) {
     const note = document.createElement('div');
     note.className = 'cert-status';
-    note.textContent = t('No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.');
+    note.textContent = certs.store
+      ? t('No certificates for signing were found in Windows. Install yours, insert your ID card and click Refresh, or use a certificate file.')
+      : t('Sign with your certificate file. Certificates installed on the computer and ID cards can only be used in PDF Tool for Windows.');
     box.append(note);
   }
 
@@ -965,7 +971,7 @@ function renderCertificates() {
   const usable = certs.list.filter((c) => isCurrent(c));
   const pick =
     [chosen, saved].find((id) => id && (id === 'file' || usable.some((c) => c.id === id))) ??
-    usable.find((c) => c.purpose !== 'authentication')?.id ?? usable[0]?.id ?? null;
+    usable.find((c) => c.purpose !== 'authentication')?.id ?? usable[0]?.id ?? (certs.store ? null : 'file');
 
   const choices = [
     ...certs.list.map((c) => ({ value: c.id, name: c.name, badge: BADGES[c.kind] && t(BADGES[c.kind]), dnie: c.kind === 'dnie', detail: describeCertificate(c), disabled: !isCurrent(c) })),
@@ -1114,7 +1120,9 @@ function setSigning(on) {
   signEls.on.dispatchEvent(new Event('change'));
   // The button clicked is gone: go on from what replaces it.
   if (on) saveDlg.querySelector('.dialog-body').scrollTo(0, 0);
-  (on ? $('#sign-refresh') : signEls.start).focus({ preventScroll: true });
+  // Where Refresh isn't shown (only certificate files sign), the first choice of certificate.
+  const first = signEls.refresh.hidden ? signEls.list.querySelector('input:checked, input') : signEls.refresh;
+  (on ? first : signEls.start)?.focus({ preventScroll: true });
 }
 signEls.start.addEventListener('click', () => setSigning(true));
 signEls.stop.addEventListener('click', () => setSigning(false));
@@ -1133,7 +1141,7 @@ signEls.list.addEventListener('change', () => {
   showSignError(null);
   syncSignControls();
 });
-$('#sign-refresh').addEventListener('click', loadCertificates);
+signEls.refresh.addEventListener('click', loadCertificates);
 saveDlg.addEventListener('close', () => {
   // Don't keep a certificate file's password, or the PDF's, around.
   signEls.password.value = '';

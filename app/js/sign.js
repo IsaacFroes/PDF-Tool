@@ -6,10 +6,11 @@
 // bytes before the update, so they stay valid and a PDF can be signed by
 // several people one after another.
 //
-// PDF Tool's local helper (PDF Tool.exe, or server.py on Windows; see
-// packaging/signing.cs) receives only the SHA-256 digest of the bytes being
-// signed and signs it with a certificate installed in Windows, one on an ID
-// card such as the Spanish DNIe, or a .pfx/.p12 file. It can also check that
+// PDF Tool's local helper (PDF Tool Helper.exe or server.py on Windows, see
+// packaging/signing.cs; desktop/signer.js on macOS and Linux) receives only the
+// SHA-256 digest of the bytes being signed and signs it with a certificate
+// installed in Windows, one on an ID card such as the Spanish DNIe, or a
+// .pfx/.p12 file (on macOS and Linux, only a file). It can also check that
 // the certificate isn't revoked, and get the signature timestamped by a
 // timestamp authority (PAdES B-T), which receives only a hash of the signature.
 // For long-term validation (PAdES B-LT and B-LTA), two more updates follow the
@@ -102,10 +103,14 @@ async function call(action, fields = {}) {
 /** Ask the helper directly (see verify.js). */
 export const callHelper = (action, fields) => call(action, fields);
 
-/** The person's certificates that can sign: [{ id, name, serialNumber, issuer, notBefore, notAfter, kind, purpose }]. */
+/**
+ * The person's certificates that can sign: { list: [{ id, name, serialNumber, issuer, notBefore,
+ * notAfter, kind, purpose }], store }. store is false where only certificate files can sign
+ * (PDF Tool for macOS and Linux).
+ */
 export async function listCertificates() {
-  const { certificates } = await call('certs');
-  return certificates;
+  const { certificates, store = true } = await call('certs');
+  return { list: certificates, store };
 }
 
 /** Open a .pfx/.p12 file. Resolves to a signer like listCertificates() returns, carrying the file. */

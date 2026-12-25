@@ -24,7 +24,7 @@ dist\SHA256SUMS.txt
 
 **Build the macOS and Linux versions:** run `packaging/build-unix.sh` on a Mac or on
 Linux. `.github/workflows/packages.yml` does it on GitHub's machines, and checks there
-that PDF Tool starts.
+that PDF Tool starts, opens files and signs.
 
 **Releasing:** installed copies update themselves from the latest release on GitHub
 (`desktop/updates.js`), so what they look for has to be there:
@@ -72,7 +72,10 @@ server.py              serves app/ to a browser, for development only (Python st
 desktop/               PDF Tool as a program, around the page (Electron)
   main.js              windows, the page's files, files opened with PDF Tool, saving
   preload.js           what the page can ask of main.js
-  helper.js            talks to the Windows helper
+  helper.js            talks to the Windows helper, and on macOS and Linux to signer.js
+  signer.js            signing with certificate files on macOS and Linux: the helper's
+                       inspect, check, sign, timestamp and validation answers, in
+                       JavaScript (PKCS #12, CMS, OCSP, CRLs, RFC 3161 timestamps)
   updates.js           looks for new versions on GitHub, downloads and installs them
   recovery.js          unsaved work, kept in the settings folder's Recovery to get it back
                        after a crash: where the files are and what was done to their pages
@@ -153,12 +156,12 @@ packaging/
                        documents through Word or LibreOffice; built into
                        the helper, and loaded by server.py through PowerShell
                        when run from source
-  eu-authorities.txt   the authorities on the EU Trusted List, built into the helper;
-                       update-eu-authorities.py writes it
+  eu-authorities.txt   the authorities on the EU Trusted List, built into the helper
+                       and beside signer.js; update-eu-authorities.py writes it
   installer.cs         Setup.exe and Uninstall.exe (one source, built twice)
   shell.cs             the right-click menu and the taskbar identity they set up
   build-unix.sh        builds the macOS and Linux versions
-  check.py             checks that a version just built starts and opens files
+  check.py             checks that a version just built starts, opens files and signs
   electron.json        which Electron to use, and its checksums
   app.manifest         runs without admin rights; DPI aware
   pdftool.ico, pdftool.icns, icon.png, logo.png
@@ -174,5 +177,5 @@ English. Key names are spelled `kbd:` plus the English name (`kbd:Shift`).
 `index.html` is translated when PDF Tool starts, so a new label there only
 needs its entries in the locale files. The Windows programs keep their own
 short tables: `Texts` in `signing.cs` (the helper's messages, in the language
-the app sends with each request) and `Lang` in `installer.cs` (Windows' display
-language). `desktop/texts.js` has the texts around the page.
+the app sends with each request; `TEXTS` in `desktop/signer.js` has the same for
+macOS and Linux) and `Lang` in `installer.cs` (Windows' display language). `desktop/texts.js` has the texts around the page.
